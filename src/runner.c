@@ -203,6 +203,8 @@ static void run_simple_command(const Node *node, int previous_status) {
         result = run_echo(node->arg);
     } else if (strcmp(node->arg[0], "help") == 0) {
         result = run_help();
+    } else if (strcmp(node->arg[0], "jobs") == 0) {
+        result = run_jobs(node->arg);
     } else {
         // при успехе программа заменяет ребенка а при ошибке получаем ее номер
         int saved_errno = exec_program(node->arg);
@@ -454,10 +456,10 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     }
 
     if (failed == 0 && stopped == 1) {
-        int job_id = add_job(pgid, pids, started, JOB_STOPPED, "pipe");
+        int job_id = add_job(pgid, pids, started, JOB_STOPPED, "Pipe");
         
         if (job_id != -1) {
-            printf("\n[%d]+  Stopped              pipe\n", job_id);
+            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", "Pipe");
             fflush(stdout);
         }
 
@@ -540,6 +542,8 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
             result = run_echo(node->arg);
         } else if (strcmp(node->arg[0], "help") == 0) {
             result = run_help();
+        } else if (strcmp(node->arg[0], "jobs") == 0) {
+            result = run_jobs(node->arg);
         } else if (strcmp(node->arg[0], "exit") == 0) {
             // получаем код exit только после успешных перенаправлений
             if (get_exit_code(node->arg, previous_status, &result) == 1) {
@@ -620,7 +624,7 @@ static int wait_child_status(pid_t pid, int interactive, const char *command) {
     if (WIFSTOPPED(status)) {
         int job_id = add_job(pid, &pid, 1, JOB_STOPPED, command);
         if (job_id != -1) {
-            printf("\n[%d]+ Stopped              %s\n", job_id, command);
+            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", command);
             fflush(stdout);
         }
         return 128 + WSTOPSIG(status);
@@ -695,6 +699,53 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
     return wait_child_status(pid, interactive, "(subshell)");
 }
 
+// запускает узел дерева в фоне и не ждет его завершения
+static int run_background_node(const Node *node, int previous_result, int interactive) {
+    if (fflush(stdout) == EOF) {
+        perror("mysh: fflush");
+        return 1;
+    }
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        perror("mysh: fork");
+        return 1;
+    } else if (pid == 0) {
+        // отделяем фоновый процесс от группы терминала
+        if (setpgid(0, 0) == -1) {
+            perror("mysh: setpgid");
+            _exit(1);
+        }
+
+        int end_shell = 0;
+        int status = run_tree(node, previous_result, &end_shell, 0);
+        
+        if (fflush(stdout) == EOF) {
+            perror("mysh: fflush");
+            status = 1;
+        }
+        _exit(status);
+    }
+
+    if (setpgid(pid, pid) == -1 && errno != EACCES && errno != ESRCH) {
+        perror("mysh: setpgid");
+    }
+
+    const char *command = "background";
+    if (node->type == NODE_SIMPLE) {
+        command = node->arg[0];
+    }
+
+    int job_id = add_job(pid, &pid, 1, JOB_RUNNING, command);
+    if (interactive == 1 && job_id != -1) {
+        printf("[%d] %d\n", job_id, (int)pid);
+        fflush(stdout);
+    }
+
+    return 0;
+}
+
+
 // выполняет узел дерева и возвращает код последней команды
 int run_tree(const Node *node, int previous_result, int *end_shell, int interactive) {
     if (node == NULL || *end_shell == 1) {
@@ -707,6 +758,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
             strcmp(node->arg[0], "pwd") == 0 ||
             strcmp(node->arg[0], "echo") == 0 ||
             strcmp(node->arg[0], "help") == 0 ||
+            strcmp(node->arg[0], "jobs") == 0 ||
             strcmp(node->arg[0], "exit") == 0) {
                 return run_my_command_node(node, previous_result, end_shell);
             }
@@ -742,6 +794,15 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
 
             // для ; правая часть независимо от левой
             return run_tree(node->right, status, end_shell, interactive);
+        }
+
+        case NODE_BACKGROUND: {
+            int status = run_background_node(node->left, previous_result, interactive);
+            if (node->right != NULL) {
+                return run_tree(node->right, status, end_shell, interactive);
+            }
+            
+            return status;
         }
 
         default:

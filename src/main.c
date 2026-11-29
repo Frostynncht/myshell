@@ -11,28 +11,6 @@
 #include "parser.h"
 #include "jobs.h"
 
-// проверяет умеет ли runner выполнить все дерево 
-static int is_not_working(const Node *node) {
-    if (node == NULL) {
-        return 0;
-    }
-
-    if (node->type == NODE_BACKGROUND) {
-        return 1;
-    }
-
-    // проверяем левые и правые ветви
-    if (is_not_working(node->left) == 1) {
-        return 1;
-    }
-
-    if (is_not_working(node->right) == 1) {
-        return 1;
-    }
-
-    return 0;
-}
-
 // настраивает группу процессов и сигнали для интерактивной оболочки
 static int init_terminal(void) {
     // оболочка ингорирует сигналы терминала
@@ -104,6 +82,10 @@ int main(int argc, char **argv) {
     init_jobs();
 
     while (1) {
+        update_jobs();
+        if (interactive == 1) {
+            print_job_notifications();
+        }
 
         // если не удалось вывести приглашение - завершаем
         if (interactive == 1 && print_prompt() == 0) {
@@ -187,20 +169,6 @@ int main(int argc, char **argv) {
             free_tree(tree);
             free_tokens(tokens);
             return 0;
-        }
-
-        // не запускаем дерево с не готовыми операциями
-        if (is_not_working(tree) == 1) {
-            fprintf(stderr, "mysh: not ready\n");
-            free_tree(tree);
-            free_tokens(tokens);
-            last_status = 2;
-
-            if (interactive == 0) {
-                return last_status;
-            }
-
-            continue;
         }
         
         // выполняем дерево

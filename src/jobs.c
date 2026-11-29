@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <errno.h>
 #include "jobs.h"
 
 typedef struct {
@@ -126,6 +128,164 @@ int have_stopped_jobs(void) {
         if (jobs[i].state == JOB_STOPPED) {
             return 1;
         }
+    }
+
+    return 0;
+}
+
+// удаляет задание из таблицы по индексу
+static void remove_job(int index) {
+    free(jobs[index].pids);
+    free(jobs[index].command);
+
+    // сдвигаем оставшиеся задания влево
+    for (int i = index; i < job_count - 1; i++) {
+        jobs[i] = jobs[i + 1];
+    }
+
+    job_count--;
+}
+
+// ищет индекс задания которому принадлежит процесс pid
+static int find_job_index_by_pid(pid_t pid) {
+    for (int i = 0; i < job_count; i++) {
+        for (int j = 0; j < jobs[i].pid_count; j++) {
+            if (jobs[i].pids[j] == pid) {
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+// собирает изменения статусов детей без ожидания
+void update_jobs(void) {
+    while (1) {
+        int status;
+        pid_t pid = waitpid(-1, &status, WNOHANG | WUNTRACED | WCONTINUED);
+
+        if (pid == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            if (errno != ECHILD) {
+                perror("mysh: waitpid");
+            }
+            break;
+        }
+
+        if (pid == 0) {
+            break;
+        }
+
+        int index = find_job_index_by_pid(pid);
+        if (index == -1) {
+            continue;
+        }
+
+        Job *job = &jobs[index];
+
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            // итоговый код задания берем у последнего процесса  в конвейере
+            if (job->pid_count > 0 && job->pids[job->pid_count - 1] == pid) {
+                job->last_status = status;
+            }
+
+            if (job->alive_count > 0) {
+                job->alive_count--;
+            }
+
+            // задание завершено если завершены его процессы
+            if (job->alive_count == 0) {
+                job->state = JOB_DONE;
+                job->notified = 0;
+            }
+        } else if (WIFSTOPPED(status)) {
+            job->state = JOB_STOPPED;
+            job->notified = 0;
+            job->order = next_order++;
+        } else if (WIFCONTINUED(status)) {
+            // процесс продолжится в фоне(для bg
+            job->state = JOB_RUNNING;
+            job->notified = 0;
+            job->order = next_order++;
+        }
+    }
+}
+
+// печатает уведомления перед приглашением и удаляет завершиевся задания
+void print_job_notifications(void) {
+    int i = 0;
+    while (i < job_count) {
+        if (jobs[i].state == JOB_DONE) {
+            printf("[%d]   %-24s%s\n", jobs[i].id, "Done", jobs[i].command);
+            fflush(stdout);
+            remove_job(i);
+            continue;
+        }
+
+        i++;
+    }
+}
+
+// находит индексы текущего(+) и предыдущего(-) заданий по order
+static void find_job_marker(int *current_id, int *prev_id) {
+    int curr = -1;
+    int prev = -1;
+
+    for (int i = 0; i < job_count; i++) {
+        // если нашли более свежее задание, сдвигаем лидера на предыдущий
+        if (curr == -1 || jobs[i].order > jobs[curr].order) {
+            prev = curr;
+            curr = i;
+        // иначк проверяем подходит ли задание на второе место
+        } else if (prev == -1 || jobs[i].order > jobs[prev].order) {
+            prev = i;
+        }
+    }
+
+    *current_id = curr;
+    *prev_id = prev;
+}
+
+int run_jobs(char **arg) {
+    if (arg[1] != NULL) {
+        fprintf(stderr, "mysh: jobs: no argument expected\n");
+        return 2;
+    }
+
+    update_jobs();
+
+    int curr = -1;
+    int prev = -1;
+    find_job_marker(&curr, &prev);
+
+    for (int i = 0; i < job_count; i++) {
+        char marker = ' ';
+        if (i == curr) {
+            marker = '+';
+        } else if (i == prev) {
+            marker = '-';
+        }
+
+        const char *state_text = "Done";
+        if (jobs[i].state == JOB_RUNNING) {
+            state_text = "Running";
+        } else if (jobs[i].state == JOB_STOPPED) {
+            state_text = "Stopped";
+        }
+
+        if (printf("[%d]%c  %-24s%s\n", jobs[i].id, marker, state_text, jobs[i].command) < 0) {
+            perror("mysh: jobs");
+            return 1;
+        }
+    }
+
+    if (fflush(stdout) == EOF || ferror(stdout)) {
+        perror("mysh: jobs");
+        return 1;
     }
 
     return 0;

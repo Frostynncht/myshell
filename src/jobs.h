@@ -19,4 +19,13 @@ int add_job(pid_t pgid, const pid_t *pids, int pid_count, JobState state, const 
 // проверяет есть ли остановленные задания
 int have_stopped_jobs(void);
 
+// обновляет статусы фоновых и остановленных заданий без блокировки
+void update_jobs(void);
+
+// выводит уведомления и законченный заданиях и удаляет из таблицы
+void print_job_notifications(void);
+
+// выполняет встроееную команду jobs
+int run_jobs(char **arg);
+
 #endif
