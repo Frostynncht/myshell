@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "ast.h"
 
 Node *create_node(NodeType type) {
@@ -119,4 +120,120 @@ void print_tree(const Node *node, int level) {
 
     print_tree(node->left, level + 1);
     print_tree(node->right, level + 1);
+}
+
+// дописывает строку text в конец динамического буфера line
+static int add_text(char **line, size_t *len, size_t *cap, const char *text) {
+    size_t add_len = strlen(text);
+
+    // старая длина + новый текст + 1 для '\0'
+    while (*len + add_len + 1 > *cap) {
+        size_t new_cap = *cap * 2;
+        char *new_line = realloc(*line, new_cap);
+        if (new_line == NULL) {
+            return 0;
+        }
+        *line = new_line;
+        *cap = new_cap;
+    }
+
+    // копируем text вместе с '\0' поверх старого конца строки
+    memcpy(*line + *len, text, add_len + 1);
+    *len += add_len;
+    return 1;
+}
+
+// переводит узел дерева и его перенаправления в текст
+static int write_node_text(const Node *node, char **line, size_t *len, size_t *cap) {
+    if (node == NULL) {
+        return 1;
+    }
+
+    // склевиаем аргументы через пробел
+    if (node->type == NODE_SIMPLE) {
+        for(size_t i = 0; i < node->arg_count; i++) {
+            if (i > 0 && add_text(line, len, cap, " ") == 0) {
+                return 0;
+            }
+            if (add_text(line, len, cap, node->arg[i]) == 0) {
+                return 0;
+            }
+        }
+    // берем в скобки все что лежит в левой ветке
+    } else if (node->type == NODE_SUBSHELL) {
+        if (add_text(line, len, cap, "(") == 0 ||
+        write_node_text(node->left, line, len, cap) == 0 ||
+        add_text(line, len, cap, ")") == 0) {
+            return 0;
+        } 
+    // левая ветка потом знак оператора потом правая ветка
+    } else if (node->type == NODE_PIPE || node->type == NODE_AND ||
+    node->type == NODE_OR || node->type == NODE_SEQUENCE) {
+        const char *op = " | ";
+        if (node->type == NODE_AND) {
+            op = " && ";
+        } else if (node->type == NODE_OR) {
+            op = " || ";
+        } else if (node->type == NODE_SEQUENCE) {
+            op = "; ";
+        }
+
+        if (write_node_text(node->left, line, len, cap) == 0) {
+            return 0;
+        }
+        if (node->right != NULL) {
+            if (add_text(line, len, cap, op) == 0 ||
+            write_node_text(node->right, line, len, cap) == 0) {
+                return 0;
+            }
+        // для ; без правой команды
+        } else if (node->type == NODE_SEQUENCE) {
+            if (add_text(line, len, cap, ";") == 0) {
+                return 0;
+            }
+        }
+    // сначала левая часть потом " &" в конце
+    } else if (node->type == NODE_BACKGROUND) {
+        if (write_node_text(node->left, line, len, cap) == 0 ||
+        add_text(line, len, cap, " & ") == 0) {
+            return 0;
+        }
+    }
+
+    // дописываем перенаправления этого узла
+    const Redirection *redirection = node->redirects;
+    while(redirection != NULL) {
+        const char *op = " >> ";
+        if (redirection->type == TOKEN_INPUT) {
+            op = " < ";
+        } else if (redirection->type == TOKEN_OUTPUT) {
+            op = " > ";
+        }
+
+        if (add_text(line, len, cap, op) == 0 ||
+        add_text(line, len, cap, redirection->file_name) == 0) {
+            return 0;
+        }
+        redirection = redirection->next;
+    }
+
+    return 1;
+}
+
+// собирает строку команды из узла дерева
+char *node_to_str(const Node *node) {
+    size_t cap = 64;
+    size_t len = 0;
+    char *line = malloc(cap);
+    if (line == NULL) {
+        return NULL;
+    }
+
+    line[0] = '\0';
+    if (write_node_text(node, &line, &len, &cap) == 0) {
+        free(line);
+        return NULL;
+    }
+
+    return line;
 }

@@ -159,6 +159,42 @@ static int find_job_index_by_pid(pid_t pid) {
     return -1;
 }
 
+// обновляет одно задание по результату waitpid для процесса pid
+static void save_child_status(pid_t pid, int status) {
+    int index = find_job_index_by_pid(pid);
+    if (index == -1) {
+        return;
+    }
+
+    Job *job = &jobs[index];
+
+    if (WIFEXITED(status) || WIFSIGNALED(status)) {
+        // итоговый код задания берем у последнего процесса в конвейере
+        if (job->pid_count > 0 && job->pids[job->pid_count - 1] == pid) {
+            job->last_status = status;
+        }
+
+        if (job->alive_count > 0) {
+            job->alive_count--;
+        }
+
+        // задание завершено если его процесы завершены
+        if (job->alive_count == 0) {
+            job->state = JOB_DONE;
+            job->notified = 0;
+        }
+    } else if (WIFSTOPPED(status)) {
+        job->state = JOB_STOPPED;
+        job->notified = 0;
+        job->order = next_order++;
+    } else if (WIFCONTINUED(status)) {
+        // процесс продолжился в фоне
+        job->state = JOB_RUNNING;
+        job->notified = 0;
+        job->order = next_order++;
+    }
+}
+
 // собирает изменения статусов детей без ожидания
 void update_jobs(void) {
     while (1) {
@@ -180,38 +216,7 @@ void update_jobs(void) {
             break;
         }
 
-        int index = find_job_index_by_pid(pid);
-        if (index == -1) {
-            continue;
-        }
-
-        Job *job = &jobs[index];
-
-        if (WIFEXITED(status) || WIFSIGNALED(status)) {
-            // итоговый код задания берем у последнего процесса  в конвейере
-            if (job->pid_count > 0 && job->pids[job->pid_count - 1] == pid) {
-                job->last_status = status;
-            }
-
-            if (job->alive_count > 0) {
-                job->alive_count--;
-            }
-
-            // задание завершено если завершены его процессы
-            if (job->alive_count == 0) {
-                job->state = JOB_DONE;
-                job->notified = 0;
-            }
-        } else if (WIFSTOPPED(status)) {
-            job->state = JOB_STOPPED;
-            job->notified = 0;
-            job->order = next_order++;
-        } else if (WIFCONTINUED(status)) {
-            // процесс продолжится в фоне(для bg
-            job->state = JOB_RUNNING;
-            job->notified = 0;
-            job->order = next_order++;
-        }
+        save_child_status(pid, status);
     }
 }
 
@@ -289,4 +294,179 @@ int run_jobs(char **arg) {
     }
 
     return 0;
+}
+
+// переводит строку из положительных цифр в число
+static int read_positive_int(const char *text, int *value) {
+    if (text == NULL || text[0] == '\0') {
+        return 0;
+    }
+
+    int result = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        if (text[i] < '0' || text[i] > '9') {
+            return 0;
+        }
+        result = result * 10 + (text[i] - '0');
+    }
+
+    if (result <= 0) {
+        return 0;
+    }
+
+    *value = result;
+    return 1;
+}
+
+// ищет индекс задания по спецификатору(%n, %+, %-)
+static int find_job_index_by_spec(const char *spec) {
+    int curr = -1;
+    int prev = -1;
+    find_job_marker(&curr, &prev);
+
+    if (spec == NULL || strcmp(spec, "%+") == 0) {
+        return curr;
+    }
+
+    if (strcmp(spec, "%-") == 0) {
+        return prev;
+    }
+
+    if (spec[0] == '%') {
+        int id = 0;
+        if (read_positive_int(spec + 1, &id) == 0) {
+            return -1;
+        }
+
+        for (int i = 0; i < job_count; i++) {
+            if (jobs[i].id == id) {
+                return i;
+            }
+        }
+    }
+
+    return -1;
+}
+
+// извлекает код возврата из статуса waitpid
+static int get_job_exit_code(int status) {
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+
+    return 1;
+}
+
+// проверяет есть ли работающие задания
+static int have_running_jobs(void) {
+    for (int i = 0; i < job_count; i++) {
+        if (jobs[i].state == JOB_RUNNING) {
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+int run_wait(char **arg) {
+    if (arg[1] != NULL && arg[2] != NULL) {
+        fprintf(stderr, "mysh: wait: too many arguments\n");
+        return 2;
+    }
+
+    update_jobs();
+
+    // без аргументов ждем завершения всех фоновых заданий(остановленные не ждем)
+    if (arg[1] == NULL) {
+        while(have_running_jobs() == 1) {
+            int status;
+            pid_t pid = waitpid(-1, &status, 0); // 0 вместо WNOHANG т.к. ждем завершения любого ребенка
+
+            if (pid == -1) {
+                if (errno == EINTR) {
+                    continue;
+                }
+
+                if (errno != ECHILD) {
+                    perror("mysh: waitpid");
+                    return 1;
+                }
+                break;
+            }
+
+            save_child_status(pid, status);
+        }
+        
+        return 0;
+    }
+
+    // ищем указанное задание по %n или по pid
+    int index = -1;
+    if (arg[1][0] == '%') {
+        index = find_job_index_by_spec(arg[1]);
+        if (index == -1) {
+            fprintf(stderr, "mysh: wait: %s: no such job\n", arg[1]);
+            return 127;
+        }
+    } else {
+        int target_pid = 0;
+        if (read_positive_int(arg[1], &target_pid) == 0) {
+            fprintf(stderr, "mysh: wait: %s: invalid pid\n", arg[1]);
+            return 2;
+        }
+
+        index = find_job_index_by_pid((pid_t)target_pid);
+        if (index == -1) {
+            fprintf(stderr, "mysh: wait: pid %d no such a child in this shell\n", target_pid);
+            return 127;
+        }
+    }
+
+    // запоминаем pgid чтобы не потерять в таблице после обновлений и собираем статусы завершивсшихся фоновых детей
+    pid_t watched_pgid = jobs[index].pgid;
+
+    // ждем выбранное задание пока оно не перестанет быть JOB_RUNNING
+    while(index != -1 && jobs[index].state == JOB_RUNNING) {
+        int status;
+        pid_t pid = waitpid(-1, &status, 0);
+
+        if (pid == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+
+            if (errno != ECHILD) {
+                perror("mysh: waitpid");
+                return 1;
+            }
+            break;
+        }
+
+        save_child_status(pid, status);
+
+        // заново находим индекс нужного задания по его рgid
+        index = -1;
+        for (int i = 0; i < job_count; i++) {
+            if (jobs[i].pgid == watched_pgid) {
+                index = i;
+                break;
+            }
+        }
+    }
+
+    if (index == -1) {
+        return 127;
+    }
+
+    // возвращаем код завершение и убираем из табллицы
+    int exit_code = get_job_exit_code(jobs[index].last_status);
+    if (jobs[index].state == JOB_DONE) {
+        remove_job(index);
+    }
+
+    return exit_code;
 }

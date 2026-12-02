@@ -25,7 +25,8 @@ void update_jobs(void);
 // выводит уведомления и законченный заданиях и удаляет из таблицы
 void print_job_notifications(void);
 
-// выполняет встроееную команду jobs
 int run_jobs(char **arg);
+
+int run_wait(char **arg);
 
 #endif

@@ -205,6 +205,8 @@ static void run_simple_command(const Node *node, int previous_status) {
         result = run_help();
     } else if (strcmp(node->arg[0], "jobs") == 0) {
         result = run_jobs(node->arg);
+    }  else if (strcmp(node->arg[0], "wait") == 0) {
+        result = run_wait(node->arg);
     } else {
         // при успехе программа заменяет ребенка а при ошибке получаем ее номер
         int saved_errno = exec_program(node->arg);
@@ -456,13 +458,20 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     }
 
     if (failed == 0 && stopped == 1) {
-        int job_id = add_job(pgid, pids, started, JOB_STOPPED, "Pipe");
+        char *cmd = node_to_str(tree);
+        const char *job_text = "Pipe";
+        if (cmd != NULL) {
+            job_text = cmd;
+        }
+
+        int job_id = add_job(pgid, pids, started, JOB_STOPPED, job_text);
         
         if (job_id != -1) {
-            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", "Pipe");
+            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", job_text);
             fflush(stdout);
         }
 
+        free(cmd);
         free(pids);
         free(commands);
 
@@ -544,6 +553,8 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
             result = run_help();
         } else if (strcmp(node->arg[0], "jobs") == 0) {
             result = run_jobs(node->arg);
+        } else if (strcmp(node->arg[0], "wait") == 0) {
+            result = run_wait(node->arg);
         } else if (strcmp(node->arg[0], "exit") == 0) {
             // получаем код exit только после успешных перенаправлений
             if (get_exit_code(node->arg, previous_status, &result) == 1) {
@@ -588,7 +599,7 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
 }
 
 // ждет завершения или остановки дочернего процесса и возвращает код его выхода
-static int wait_child_status(pid_t pid, int interactive, const char *command) {
+static int wait_child_status(pid_t pid, int interactive, const Node *node) {
     int options = 0;
     if (interactive == 1) {
         // WUNTRACED ловит остановку по ctrl+z
@@ -622,11 +633,19 @@ static int wait_child_status(pid_t pid, int interactive, const char *command) {
     }
 
     if (WIFSTOPPED(status)) {
-        int job_id = add_job(pid, &pid, 1, JOB_STOPPED, command);
+        char *cmd = node_to_str(node);
+        const char *job_text = "command";
+        if (cmd != NULL) {
+            job_text = cmd;
+        }
+
+        int job_id = add_job(pid, &pid, 1, JOB_STOPPED, job_text);
         if (job_id != -1) {
-            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", command);
+            printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", job_text);
             fflush(stdout);
         }
+        free(cmd);
+
         return 128 + WSTOPSIG(status);
     }
     
@@ -662,7 +681,7 @@ int run_simple_node(const Node *node, int interactive) {
         }
     }
 
-    return wait_child_status(pid, interactive, node->arg[0]);
+    return wait_child_status(pid, interactive, node);
 }
 
 // создает отдельный процесс для команды в скобках
@@ -696,7 +715,7 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
         }
     }
      
-    return wait_child_status(pid, interactive, "(subshell)");
+    return wait_child_status(pid, interactive, node);
 }
 
 // запускает узел дерева в фоне и не ждет его завершения
@@ -718,7 +737,7 @@ static int run_background_node(const Node *node, int previous_result, int intera
         }
 
         int end_shell = 0;
-        int status = run_tree(node, previous_result, &end_shell, 0);
+        int status = run_tree(node->left, previous_result, &end_shell, 0);
         
         if (fflush(stdout) == EOF) {
             perror("mysh: fflush");
@@ -731,16 +750,18 @@ static int run_background_node(const Node *node, int previous_result, int intera
         perror("mysh: setpgid");
     }
 
-    const char *command = "background";
-    if (node->type == NODE_SIMPLE) {
-        command = node->arg[0];
+    char *cmd = node_to_str(node);
+    const char *job_text = "background";
+    if (cmd != NULL) {
+        job_text = cmd;
     }
 
-    int job_id = add_job(pid, &pid, 1, JOB_RUNNING, command);
+    int job_id = add_job(pid, &pid, 1, JOB_RUNNING, job_text);
     if (interactive == 1 && job_id != -1) {
         printf("[%d] %d\n", job_id, (int)pid);
         fflush(stdout);
     }
+    free(cmd);
 
     return 0;
 }
@@ -759,6 +780,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
             strcmp(node->arg[0], "echo") == 0 ||
             strcmp(node->arg[0], "help") == 0 ||
             strcmp(node->arg[0], "jobs") == 0 ||
+            strcmp(node->arg[0], "wait") == 0 ||
             strcmp(node->arg[0], "exit") == 0) {
                 return run_my_command_node(node, previous_result, end_shell);
             }
@@ -797,7 +819,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
         }
 
         case NODE_BACKGROUND: {
-            int status = run_background_node(node->left, previous_result, interactive);
+            int status = run_background_node(node, previous_result, interactive);
             if (node->right != NULL) {
                 return run_tree(node->right, status, end_shell, interactive);
             }

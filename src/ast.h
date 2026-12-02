@@ -42,4 +42,7 @@ void free_tree(Node *node);
 // выводит дерево(для проверки парсера)
 void print_tree(const Node *node, int level);
 
+// собирает текст команды из узла дерева
+char *node_to_str(const Node *node);
+
 #endif
