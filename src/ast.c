@@ -33,6 +33,9 @@ static const char *node_type_name(NodeType type) {
         case NODE_PIPE:
             return "PIPE";
 
+        case NODE_PIPE_ALL:
+            return "PIPE_ALL";
+
         case NODE_AND:
             return "AND";
 
@@ -83,6 +86,32 @@ void free_tree(Node *node) {
     free(node);
 }
 
+// переводит тип перенаправления в строку
+static const char *redirect_op_text(TokenType type) {
+    switch (type) {
+        case TOKEN_INPUT:
+            return "<";
+
+        case TOKEN_RDWR:
+            return "<>";
+
+        case TOKEN_OUTPUT:
+            return ">";
+
+        case TOKEN_APPEND:
+            return ">>";
+
+        case TOKEN_OUTPUT_ALL:
+            return "&>";
+
+        case TOKEN_APPEND_ALL:
+            return "&>>";
+
+        default:
+            return ">";
+    }
+}
+
 void print_tree(const Node *node, int level) {
     if (node == NULL) {
         return;
@@ -103,15 +132,7 @@ void print_tree(const Node *node, int level) {
 
     const Redirection *redirect = node->redirects;
     while (redirect != NULL) {
-        if (redirect->type == TOKEN_INPUT) {
-            printf(" <");
-        } else if (redirect->type == TOKEN_OUTPUT) {
-            printf(" >");
-        } else {
-            printf(" >>");
-        }
-
-        printf(" %s", redirect->file_name);
+        printf(" %s %s", redirect_op_text(redirect->type), redirect->file_name);
         redirect = redirect->next;
     }
 
@@ -167,10 +188,13 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
             return 0;
         } 
     // левая ветка потом знак оператора потом правая ветка
-    } else if (node->type == NODE_PIPE || node->type == NODE_AND ||
-    node->type == NODE_OR || node->type == NODE_SEQUENCE) {
+    } else if (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL || 
+    node->type == NODE_AND || node->type == NODE_OR || 
+    node->type == NODE_SEQUENCE) {
         const char *op = " | ";
-        if (node->type == NODE_AND) {
+        if (node->type == NODE_PIPE_ALL) {
+            op = " |& ";
+        } else if (node->type == NODE_AND) {
             op = " && ";
         } else if (node->type == NODE_OR) {
             op = " || ";
@@ -195,7 +219,7 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
     // сначала левая часть потом " &" в конце
     } else if (node->type == NODE_BACKGROUND) {
         if (write_node_text(node->left, line, len, cap) == 0 ||
-        add_text(line, len, cap, " & ") == 0) {
+        add_text(line, len, cap, " &") == 0) {
             return 0;
         }
     }
@@ -203,14 +227,9 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
     // дописываем перенаправления этого узла
     const Redirection *redirection = node->redirects;
     while(redirection != NULL) {
-        const char *op = " >> ";
-        if (redirection->type == TOKEN_INPUT) {
-            op = " < ";
-        } else if (redirection->type == TOKEN_OUTPUT) {
-            op = " > ";
-        }
-
-        if (add_text(line, len, cap, op) == 0 ||
+        if (add_text(line, len, cap, " ") == 0 ||
+        add_text(line, len, cap, redirect_op_text(redirection->type)) == 0 ||
+        add_text(line, len, cap, " ") == 0 ||
         add_text(line, len, cap, redirection->file_name) == 0) {
             return 0;
         }

@@ -8,6 +8,7 @@ typedef enum {
     NODE_SIMPLE, // простая команда
     NODE_SUBSHELL, // команда внутри скобок ()
     NODE_PIPE, // |
+    NODE_PIPE_ALL, // |&
     NODE_AND, // &&
     NODE_OR, // ||
     NODE_SEQUENCE, // ; (последовательное выполние)

@@ -6,15 +6,19 @@
 typedef enum {
     TOKEN_WORD, // слово
     TOKEN_PIPE, // |
+    TOKEN_PIPE_ALL, // |&
     TOKEN_OR, // ||
     TOKEN_AMPERSAND, // &
     TOKEN_AND, // &&
     TOKEN_SEMICOLON, // ;
     TOKEN_LPAREN, // (
     TOKEN_RPAREN, // )
+    TOKEN_RDWR, // <>
     TOKEN_INPUT, // <
     TOKEN_OUTPUT, // >
     TOKEN_APPEND, // >>
+    TOKEN_OUTPUT_ALL, // &>
+    TOKEN_APPEND_ALL, // &>>
     TOKEN_END // конец массива
 } TokenType;
 

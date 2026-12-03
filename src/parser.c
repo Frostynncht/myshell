@@ -51,7 +51,10 @@ static int match_type(Parser *parser, TokenType type) {
 static int is_redirect(TokenType type) {
     if (type == TOKEN_OUTPUT || 
         type == TOKEN_INPUT || 
-        type == TOKEN_APPEND) {
+        type == TOKEN_APPEND || 
+        type == TOKEN_APPEND_ALL || 
+        type == TOKEN_OUTPUT_ALL || 
+        type == TOKEN_RDWR) {
         return 1;
     }
 
@@ -231,7 +234,9 @@ static Node *parse_pipe(Parser *parser) {
     }
 
     // после пайпа должна быть вторая команда
-    while (match_type(parser, TOKEN_PIPE)) {
+    while (check_type(parser, TOKEN_PIPE) || check_type(parser, TOKEN_PIPE_ALL)) {
+        TokenType operation = advance(parser)->type;
+        
         Node *right = parse_command(parser);
 
         if (right == NULL) {
@@ -239,7 +244,12 @@ static Node *parse_pipe(Parser *parser) {
             return NULL;
         }
 
-        Node *pipe_node = create_node(NODE_PIPE);
+        NodeType node_type = NODE_PIPE;
+        if (operation == TOKEN_PIPE_ALL) {
+            node_type = NODE_PIPE_ALL;
+        }
+
+        Node *pipe_node = create_node(node_type);
 
         pipe_node->left = left;
         pipe_node->right = right;

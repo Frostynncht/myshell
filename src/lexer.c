@@ -114,6 +114,9 @@ Token *split_line(const char *line) {
                 if (ptr[1] == '|') {
                     type = TOKEN_OR;
                     len = 2;
+                } else if (ptr[1] == '&') {
+                    type = TOKEN_PIPE_ALL;
+                    len = 2;
                 } else {
                     type = TOKEN_PIPE;
                 }
@@ -123,6 +126,14 @@ Token *split_line(const char *line) {
                 if (ptr[1] == '&') {
                     type = TOKEN_AND;
                     len = 2;
+                } else if (ptr[1] == '>') {
+                    if (ptr[2] == '>') {
+                        type = TOKEN_APPEND_ALL;
+                        len = 3;
+                    } else {
+                        type = TOKEN_OUTPUT_ALL;
+                        len = 2;
+                    }
                 } else {
                     type = TOKEN_AMPERSAND;
                 }
@@ -138,7 +149,12 @@ Token *split_line(const char *line) {
                 break;
 
             case '<':
-                type = TOKEN_INPUT;
+                if (ptr[1] == '>') {
+                    type = TOKEN_RDWR;
+                    len = 2;
+                } else {
+                    type = TOKEN_INPUT;
+                }
                 break;
 
             case ';':

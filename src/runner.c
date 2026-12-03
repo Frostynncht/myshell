@@ -9,16 +9,7 @@
 #include "runner.h"
 #include "commands.h"
 #include "jobs.h"
-
-// закрывает дескриптор и сообщает об ошибке
-static int close_fd(int fd) {
-    if (close(fd) == -1) {
-        perror("mysh: close");
-        return 0;
-    }
-    
-    return 1;
-}
+#include "redirect.h"
 
 // возвращает обычную обработку сигналов в ребенке
 static int reset_child_signal(void) {
@@ -29,70 +20,6 @@ static int reset_child_signal(void) {
     signal(SIGTTIN, SIG_DFL) == SIG_ERR ||
     signal(SIGTTOU, SIG_DFL) == SIG_ERR) {
         perror("mysh: signal");
-        return 0;
-    }
-
-    return 1;
-}
-
-// повторяем dup2 если вызов прервал сигнал
-static int copy_fd(int fd, int target) {
-    int result = dup2(fd, target);
-
-    while (result == -1 && errno == EINTR) {
-        result = dup2(fd, target);
-    }
-    
-    return result;
-}
-
-// сохраняем дескриптор при прерывании сигналом
-static int save_fd(int fd) {
-    int result = dup(fd);
-
-    while (result == -1 && errno == EINTR) {
-        result = dup(fd);
-    }
-
-    return result;
-}
-
-// открывает файл и перенаправляет ввод и вывод
-static int set_redirect(TokenType type, const char *file_name) {
-    int flags;
-    int target;
-
-    if (type == TOKEN_INPUT) {
-        flags = O_RDONLY;
-        target = STDIN_FILENO;
-    } else if (type == TOKEN_OUTPUT) {
-        flags = O_WRONLY | O_CREAT | O_TRUNC; 
-        target = STDOUT_FILENO;
-    } else {
-        flags = O_WRONLY | O_CREAT | O_APPEND;
-        target = STDOUT_FILENO;
-    }
-
-    int fd = open(file_name, flags, 0666);
-
-    // если открытие файла прервал сигнал - повторяем 
-    while (fd == -1 && errno == EINTR) {
-        fd = open(file_name, flags, 0666);
-    }
-
-    if (fd == -1) {
-        fprintf(stderr, "mysh: %s: %s\n", file_name, strerror(errno));
-        return 0;
-    }
-
-    if (copy_fd(fd, target) == -1) {
-        perror("mysh: dup2");
-        close_fd(fd);
-        return 0;
-    }
-
-    // после dup2 номер fd больше не нужен
-    if (fd != target && close_fd(fd) == 0) {
         return 0;
     }
 
@@ -173,19 +100,19 @@ static int exec_program(char **arg) {
 }
 
 // выполняет простую команду в дочерном процессе
-static void run_simple_command(const Node *node, int previous_status) {
+static void run_simple_command(const Node *node, int previous_status, int pipe_stderr) {
     if (reset_child_signal() == 0) {
         _exit(1);
     }
 
-    // перенаправления применяем после настройки каналов
-    const Redirection *redirect = node->redirects;
-    while(redirect != NULL) {
-        if (set_redirect(redirect->type, redirect->file_name) == 0) {
-            _exit(1);
-        }
+    if (run_redirect(node->redirects) == 0) {
+        _exit(1);
+    }
 
-        redirect = redirect->next;
+    // для |& направляем stderr туда же куда и stdout
+    if (pipe_stderr == 1 && copy_fd(STDOUT_FILENO, STDERR_FILENO) == -1) {
+        perror("mysh: dup2");
+        _exit(1);
     }
 
     int result;
@@ -229,18 +156,19 @@ static void run_simple_command(const Node *node, int previous_status) {
     _exit(result);
 }
 
-static void run_subshell_command(const Node *node, int previous_status) {
+static void run_subshell_command(const Node *node, int previous_status, int pipe_stderr) {
     if (reset_child_signal() == 0) {
         _exit(1);
     }
 
-    const Redirection *redirect = node->redirects;
-    while(redirect != NULL) {
-        if (set_redirect(redirect->type, redirect->file_name) == 0) {
-            _exit(1);
-        }
+    if (run_redirect(node->redirects) == 0) {
+        _exit(1);
+    }
 
-        redirect = redirect->next;
+    // для |& направляем stderr туда же куда и stdout
+    if (pipe_stderr == 1 && copy_fd(STDOUT_FILENO, STDERR_FILENO) == -1) {
+        perror("mysh: dup2");
+        _exit(1);
     }
 
     int end_shell = 0;
@@ -266,7 +194,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     int command_count = 1;
     const Node *node = tree;
 
-    while(node->type == NODE_PIPE) {
+    while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
         command_count++;
         node = node->left;
     }
@@ -278,12 +206,23 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
         return 1;
     }
 
+    // запоминаем для каждой команды идет ли после нее |&
+    int *pipe_stderr = calloc((size_t)command_count, sizeof(*pipe_stderr));
+    if (pipe_stderr == NULL) {
+        perror("mysh: calloc");
+        free(commands);
+        return 1;
+    }
+
     // заполняем правые команды с конца справа налево
     node = tree;
     int position = command_count - 1;
     
-    while(node->type == NODE_PIPE) {
+    while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
         commands[position] = node->right;
+        if (node->type == NODE_PIPE_ALL) {
+            pipe_stderr[position - 1] = 1;
+        }
         position--;
         node = node->left;
     }
@@ -293,6 +232,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     pid_t *pids = malloc(command_count * sizeof(*pids));
     if (pids == NULL) {
         perror("mysh: malloc");
+        free(pipe_stderr);
         free(commands);
         return 1;
     }
@@ -370,9 +310,9 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
 
             // выполняет одну команду
             if (commands[command]->type == NODE_SUBSHELL) {
-                run_subshell_command(commands[command], previous_status);
+                run_subshell_command(commands[command], previous_status, pipe_stderr[command]);
             } else {
-                run_simple_command(commands[command], previous_status);
+                run_simple_command(commands[command], previous_status, pipe_stderr[command]);
             }
 
             _exit(1);
@@ -473,6 +413,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
 
         free(cmd);
         free(pids);
+        free(pipe_stderr);
         free(commands);
 
         return 128 + stop_sig;
@@ -480,6 +421,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
 
     // массив pids больше не нужен
     free(pids);
+    free(pipe_stderr);
     free(commands);
 
     // проверка были ли ошибка
@@ -520,26 +462,23 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
     int saved_output = save_fd(STDOUT_FILENO);
     if (saved_output == -1) {
         perror("mysh: dup");
+        close(saved_input);
 
-        if (close(saved_input) == -1) {
-            perror("mysh: close");
-        }
+        return 1;
+    }
+
+    // сохраняем stderr на случай &> или &>>
+    int saved_error = save_fd(STDERR_FILENO);
+    if (saved_error == -1) {
+        perror("mysh: dup");
+        close(saved_input);
+        close(saved_output);
 
         return 1;
     }
 
     int result = 1;
-    int redirects_ok = 1;
-
-    const Redirection *redirect = node->redirects;
-    while(redirect != NULL) {
-        if (set_redirect(redirect->type, redirect->file_name) == 0) {
-            redirects_ok = 0;
-            break;
-        }
-
-        redirect = redirect->next;
-    }
+    int redirects_ok = run_redirect(node->redirects);
 
     // выполняем нужную встроенную команду
     if (redirects_ok == 1) {
@@ -570,7 +509,7 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
         result = 1;
     }
 
-    // возвращаем оболочке прежние ввод и вывод
+    // возвращаем оболочке прежние ввод и вывод и поток ошибок
     if (copy_fd(saved_input, STDIN_FILENO) == -1) {
         perror("mysh: dup2");
         result = 1;
@@ -581,20 +520,20 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
         result = 1;
     }
 
+    if (copy_fd(saved_error, STDERR_FILENO) == -1) {
+        perror("mysh: dup2");
+        result  = 1;
+    }
+
     // сбрасываем возможный флаг ошибки после возврата stdout
     clearerr(stdout);
 
     // закрываем дополнительные дескрипторы после восстановления
-    if (close(saved_input) == -1) {
-        perror("mysh: close");
+    if (close_fd(saved_input) == 0 || close_fd(saved_output) == 0 ||
+        close_fd(saved_error) == 0) {
         result = 1;
     }
-
-    if (close(saved_output) == -1) {
-        perror("mysh: close");
-        result = 1;
-    }
-
+    
     return result;
 }
 
@@ -669,7 +608,7 @@ int run_simple_node(const Node *node, int interactive) {
             _exit(1);
         }
 
-        run_simple_command(node, 0);
+        run_simple_command(node, 0, 0);
     }
 
     if (interactive == 1) {
@@ -702,7 +641,7 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
             _exit(1);
         }
 
-        run_subshell_command(node, previous_result);
+        run_subshell_command(node, previous_result, 0);
     }
 
     if (interactive == 1) {
@@ -791,6 +730,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
             return run_subshell_node(node, previous_result, interactive);
         
         case NODE_PIPE:
+        case NODE_PIPE_ALL:
             return run_pipe_node(node, previous_result, interactive);
         
         case NODE_AND:
