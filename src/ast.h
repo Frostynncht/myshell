@@ -25,13 +25,19 @@ typedef struct Redirection {
 // узел дерева команд
 typedef struct Node {
     NodeType type;
-
-    char **arg;
-    size_t arg_count;
     Redirection *redirects;
 
-    struct Node *left;
-    struct Node *right;
+    union {
+        struct {
+            char **arg;
+            size_t arg_count;
+        } simple;
+
+        struct {
+            struct Node *left;
+            struct Node *right;
+        } op;
+    };
 } Node;
 
 // выделяет память и создает пустой узел выбранного типа

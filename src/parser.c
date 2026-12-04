@@ -100,13 +100,11 @@ static void add_redirect(Node *node, TokenType type, const char *file_name) {
 
 // обрабатывает перенаправление и добавляет его в дерево команд
 static int parse_redirect(Parser *parser, Node *node) {
-    TokenType type = cur_token(parser)->type;
-
-    // пропуск >, >>, <
-    advance(parser);
+    const Token *op_token = advance(parser);
+    TokenType type = op_token->type;
 
     if (check_type(parser, TOKEN_WORD) == 0) {
-        fprintf(stderr, "mysh: expected file name after redirection\n");
+        fprintf(stderr, "mysh: expected file name after %s\n", op_token->text);
         return 0;
     }
 
@@ -128,7 +126,7 @@ static void add_arg(Node *node, const char *text) {
     }
 
     // добавляем место для аргумента и для NULL в конце 
-    char **new_arg = realloc(node->arg, (node->arg_count + 2) * sizeof(char *));
+    char **new_arg = realloc(node->simple.arg, (node->simple.arg_count + 2) * sizeof(char *));
 
     if (new_arg == NULL) {
         perror("mysh: realloc");
@@ -136,12 +134,12 @@ static void add_arg(Node *node, const char *text) {
         exit(1);
     }
 
-    node->arg = new_arg;
+    node->simple.arg = new_arg;
 
-    node->arg[node->arg_count] = copy_text;
-    node->arg_count++;
+    node->simple.arg[node->simple.arg_count] = copy_text;
+    node->simple.arg_count++;
 
-    node->arg[node->arg_count] = NULL;
+    node->simple.arg[node->simple.arg_count] = NULL;
 }
 
 // разбирает простую команду с аргументами и перенаправлениями
@@ -177,7 +175,14 @@ static Node *parse_simple(Parser *parser) {
     }
 
     if (have_word == 0) {
-        fprintf(stderr, "mysh: expected command\n");
+        if (parser->position > 0 && parser->tokens[parser->position - 1].type != TOKEN_WORD) {
+            fprintf(stderr, "mysh: expected command after %s\n", parser->tokens[parser->position - 1].text);
+        } else if (cur_token(parser)->type != TOKEN_END) {
+            fprintf(stderr, "mysh: unexpected token '%s'\n", cur_token(parser)->text);
+        } else {
+            fprintf(stderr, "mysh: expected command\n");
+        }
+        
         free_tree(node);
         return NULL;
     }
@@ -203,7 +208,7 @@ static Node *parse_subshell(Parser *parser) {
     }
 
     Node *node = create_node(NODE_SUBSHELL);
-    node->left = body;
+    node->op.left = body;
 
     // после ) перенаправления охватывают все внутри ()
     while (is_redirect(cur_token(parser)->type)) {
@@ -251,8 +256,8 @@ static Node *parse_pipe(Parser *parser) {
 
         Node *pipe_node = create_node(node_type);
 
-        pipe_node->left = left;
-        pipe_node->right = right;
+        pipe_node->op.left = left;
+        pipe_node->op.right = right;
     
         // теперь слева все дерево вершиной которого новый пайп
         left = pipe_node;
@@ -288,8 +293,8 @@ static Node *parse_and_or(Parser *parser) {
         }
 
         Node *node = create_node(node_type);
-        node->left = left;
-        node->right = right;
+        node->op.left = left;
+        node->op.right = right;
 
         // новый оператор становится вершиной собранного дерева
         left = node;
@@ -337,8 +342,8 @@ static Node *parse_list(Parser *parser) {
     }
 
     Node *node = create_node(node_type);
-    node->left = left;
-    node->right = right;
+    node->op.left = left;
+    node->op.right = right;
 
     return node;
 }

@@ -12,12 +12,15 @@ Node *create_node(NodeType type) {
     }
 
     node->type = type;
-
-    node->arg = NULL;
-    node->arg_count = 0;
-    node->left = NULL;
-    node->right = NULL;
     node->redirects = NULL;
+
+    if (type == NODE_SIMPLE) {
+        node->simple.arg = NULL;
+        node->simple.arg_count = 0;
+    } else {
+        node->op.left = NULL;
+        node->op.right = NULL;
+    }
 
     return node;
 }
@@ -74,14 +77,17 @@ void free_tree(Node *node) {
         return;
     }
 
-    free_tree(node->left);
-    free_tree(node->right);
 
-    for (size_t i = 0; i < node->arg_count; i++) {
-        free(node->arg[i]);
+    if (node->type == NODE_SIMPLE) {
+        for (size_t i = 0; i < node->simple.arg_count; i++) {
+            free(node->simple.arg[i]);
+        }
+        free(node->simple.arg);
+    } else {
+        free_tree(node->op.left);
+        free_tree(node->op.right);
     }
     
-    free(node->arg);
     free_redirects(node->redirects);
     free(node);
 }
@@ -121,10 +127,10 @@ void print_tree(const Node *node, int level) {
     printf("%s", node_type_name(node->type));
 
     if (node->type == NODE_SIMPLE) {
-        for (size_t i = 0; i < node->arg_count; i++) {
-            printf(" %s", node->arg[i]);
+        for (size_t i = 0; i < node->simple.arg_count; i++) {
+            printf(" %s", node->simple.arg[i]);
 
-            if (i + 1 < node->arg_count) {
+            if (i + 1 < node->simple.arg_count) {
                 printf(",");
             }
         }
@@ -139,8 +145,10 @@ void print_tree(const Node *node, int level) {
 
     printf("\n");
 
-    print_tree(node->left, level + 1);
-    print_tree(node->right, level + 1);
+    if (node->type != NODE_SIMPLE) {
+        print_tree(node->op.left, level + 1);
+        print_tree(node->op.right, level + 1);
+    }
 }
 
 // дописывает строку text в конец динамического буфера line
@@ -172,18 +180,18 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
 
     // склевиаем аргументы через пробел
     if (node->type == NODE_SIMPLE) {
-        for(size_t i = 0; i < node->arg_count; i++) {
+        for(size_t i = 0; i < node->simple.arg_count; i++) {
             if (i > 0 && add_text(line, len, cap, " ") == 0) {
                 return 0;
             }
-            if (add_text(line, len, cap, node->arg[i]) == 0) {
+            if (add_text(line, len, cap, node->simple.arg[i]) == 0) {
                 return 0;
             }
         }
     // берем в скобки все что лежит в левой ветке
     } else if (node->type == NODE_SUBSHELL) {
         if (add_text(line, len, cap, "(") == 0 ||
-        write_node_text(node->left, line, len, cap) == 0 ||
+        write_node_text(node->op.left, line, len, cap) == 0 ||
         add_text(line, len, cap, ")") == 0) {
             return 0;
         } 
@@ -202,12 +210,12 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
             op = "; ";
         }
 
-        if (write_node_text(node->left, line, len, cap) == 0) {
+        if (write_node_text(node->op.left, line, len, cap) == 0) {
             return 0;
         }
-        if (node->right != NULL) {
+        if (node->op.right != NULL) {
             if (add_text(line, len, cap, op) == 0 ||
-            write_node_text(node->right, line, len, cap) == 0) {
+            write_node_text(node->op.right, line, len, cap) == 0) {
                 return 0;
             }
         // для ; без правой команды
@@ -218,7 +226,7 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
         }
     // сначала левая часть потом " &" в конце
     } else if (node->type == NODE_BACKGROUND) {
-        if (write_node_text(node->left, line, len, cap) == 0 ||
+        if (write_node_text(node->op.left, line, len, cap) == 0 ||
         add_text(line, len, cap, " &") == 0) {
             return 0;
         }

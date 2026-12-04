@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <signal.h>
 #include "runner.h"
-#include "commands.h"
+#include "builtin.h"
 #include "jobs.h"
 #include "redirect.h"
 
@@ -118,32 +118,19 @@ static void run_simple_command(const Node *node, int previous_status, int pipe_s
     int result;
 
     // встроенные команды внутри конвейера выполняются в ребенке
-    if (strcmp(node->arg[0], "exit") == 0) {
-        if (get_exit_code(node->arg, previous_status, &result) == 0) {
-            result = 2;
-        }
-    } else if (strcmp(node->arg[0], "cd") == 0) {
-        result = run_cd(node->arg);
-    } else if (strcmp(node->arg[0], "pwd") == 0) {
-        result = run_pwd(node->arg);
-    } else if (strcmp(node->arg[0], "echo") == 0) {
-        result = run_echo(node->arg);
-    } else if (strcmp(node->arg[0], "help") == 0) {
-        result = run_help();
-    } else if (strcmp(node->arg[0], "jobs") == 0) {
-        result = run_jobs(node->arg);
-    }  else if (strcmp(node->arg[0], "wait") == 0) {
-        result = run_wait(node->arg);
+    if (is_builtin(node->simple.arg[0]) == 1) {
+        int end_shell = 0;
+        result = run_builtin(node->simple.arg, previous_status, &end_shell);
     } else {
         // при успехе программа заменяет ребенка а при ошибке получаем ее номер
-        int saved_errno = exec_program(node->arg);
+        int saved_errno = exec_program(node->simple.arg);
         
         result = 126;
         if (saved_errno == ENOENT) {
             result = 127;
         }
 
-        fprintf(stderr, "mysh: %s: %s\n", node->arg[0], strerror(saved_errno));
+        fprintf(stderr, "mysh: %s: %s\n", node->simple.arg[0], strerror(saved_errno));
         _exit(result);
     }
 
@@ -173,7 +160,7 @@ static void run_subshell_command(const Node *node, int previous_status, int pipe
 
     int end_shell = 0;
     // внутри подоболочки управление терминалом отключено
-    int result = run_tree(node->left, previous_status, &end_shell, 0);
+    int result = run_tree(node->op.left, previous_status, &end_shell, 0);
 
     if (fflush(stdout) == EOF) {
         perror("mysh: fflush");
@@ -196,7 +183,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
 
     while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
         command_count++;
-        node = node->left;
+        node = node->op.left;
     }
 
     // массив указателей на команды в порядке запуска
@@ -219,12 +206,12 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     int position = command_count - 1;
     
     while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
-        commands[position] = node->right;
+        commands[position] = node->op.right;
         if (node->type == NODE_PIPE_ALL) {
             pipe_stderr[position - 1] = 1;
         }
         position--;
-        node = node->left;
+        node = node->op.left;
     }
 
     commands[0] = node;
@@ -482,26 +469,7 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
 
     // выполняем нужную встроенную команду
     if (redirects_ok == 1) {
-        if (strcmp(node->arg[0], "cd") == 0) {
-            result = run_cd(node->arg);
-        } else if (strcmp(node->arg[0], "pwd") == 0) {
-            result = run_pwd(node->arg);
-        } else if (strcmp(node->arg[0], "echo") == 0) {
-            result = run_echo(node->arg);
-        } else if (strcmp(node->arg[0], "help") == 0) {
-            result = run_help();
-        } else if (strcmp(node->arg[0], "jobs") == 0) {
-            result = run_jobs(node->arg);
-        } else if (strcmp(node->arg[0], "wait") == 0) {
-            result = run_wait(node->arg);
-        } else if (strcmp(node->arg[0], "exit") == 0) {
-            // получаем код exit только после успешных перенаправлений
-            if (get_exit_code(node->arg, previous_status, &result) == 1) {
-                *end_shell = 1;
-            } else {
-                result = 2;
-            }
-        }
+        result = run_builtin(node->simple.arg, previous_status, end_shell);
     }
 
     if (fflush(stdout) == EOF) {
@@ -676,7 +644,7 @@ static int run_background_node(const Node *node, int previous_result, int intera
         }
 
         int end_shell = 0;
-        int status = run_tree(node->left, previous_result, &end_shell, 0);
+        int status = run_tree(node->op.left, previous_result, &end_shell, 0);
         
         if (fflush(stdout) == EOF) {
             perror("mysh: fflush");
@@ -714,13 +682,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
     
     switch (node->type) {
         case NODE_SIMPLE:
-            if (strcmp(node->arg[0], "cd") == 0 ||
-            strcmp(node->arg[0], "pwd") == 0 ||
-            strcmp(node->arg[0], "echo") == 0 ||
-            strcmp(node->arg[0], "help") == 0 ||
-            strcmp(node->arg[0], "jobs") == 0 ||
-            strcmp(node->arg[0], "wait") == 0 ||
-            strcmp(node->arg[0], "exit") == 0) {
+            if (is_builtin(node->simple.arg[0]) == 1) {
                 return run_my_command_node(node, previous_result, end_shell);
             }
 
@@ -737,7 +699,7 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
         case NODE_OR:
         case NODE_SEQUENCE: {
             // сначал левую часть выполняем
-            int status = run_tree(node->left, previous_result, end_shell, interactive);
+            int status = run_tree(node->op.left, previous_result, end_shell, interactive);
             
             // после exit остальные команды не запускаем
             if (*end_shell == 1) {
@@ -755,13 +717,13 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
             }
 
             // для ; правая часть независимо от левой
-            return run_tree(node->right, status, end_shell, interactive);
+            return run_tree(node->op.right, status, end_shell, interactive);
         }
 
         case NODE_BACKGROUND: {
             int status = run_background_node(node, previous_result, interactive);
-            if (node->right != NULL) {
-                return run_tree(node->right, status, end_shell, interactive);
+            if (node->op.right != NULL) {
+                return run_tree(node->op.right, status, end_shell, interactive);
             }
             
             return status;
