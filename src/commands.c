@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <sys/stat.h>
 #include "commands.h"
 
 // выводит текущий каталог, аргументы не поддерживаются
@@ -192,4 +193,51 @@ int get_exit_code(char **arg, int last_status, int *exit_status) {
 
     *exit_status = number;
     return 1;
+}
+
+// выводит текущую маску прав или устанавливает новую
+int run_umask(char **arg) {
+    // без аргументов показываем текущую маску
+    if (arg[1] == NULL) {
+        mode_t curr = umask(0);
+        umask(curr);
+
+        // %04о выводит 4 восьмеричные цифры с нулями слева 
+        if (printf("%04o\n", (unsigned int)curr) < 0 ||
+            fflush(stdout) == EOF || ferror(stdout)) {
+            perror("mysh: umask");
+            return 1;
+        }
+
+        return 0;
+    }
+
+    if (arg[2] != NULL) {
+        fprintf(stderr, "mysh: umask: too many arguments\n");
+        return 1;
+    }
+
+    const char *text = arg[1];
+    if (text[0] == '\0') { // например umask ""
+        fprintf(stderr, "mysh: umask: empty mask\n");
+        return 1;
+    }
+
+    unsigned int mask = 0;
+    for (int i = 0; text[i] != '\0'; i++) {
+        if (text[i] < '0' || text[i] > '7') {
+            fprintf(stderr, "mysh: umask: %s: expected octal number\n", text);
+            return 1;
+        }
+        
+        mask = mask * 8 + (unsigned int)(text[i] - '0');
+        if (mask > 0777) { // маска не может быть больше восьмеричного 0777
+            fprintf(stderr, "mysh: umask: %s: expected number < 1000\n", text);
+            return 1;
+        }
+    }
+
+    // применяем новую маску
+    umask((mode_t)mask);
+    return 0;
 }

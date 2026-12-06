@@ -47,6 +47,12 @@ static int match_type(Parser *parser, TokenType type) {
     return 1;
 }
 
+// пропускает подряд идущие \n
+static void skip_newlines(Parser *parser) {
+    while(match_type(parser, TOKEN_NEWLINE)) {
+    }
+}
+
 // проверяет является ли перенаправлением
 static int is_redirect(TokenType type) {
     if (type == TOKEN_OUTPUT || 
@@ -193,8 +199,9 @@ static Node *parse_simple(Parser *parser) {
 
 // разбирает команды с ()
 static Node *parse_subshell(Parser *parser) {
-    // пропускаем (
+    // пропускаем ( и возможные \n  посде нее
     advance(parser);
+    skip_newlines(parser);
 
     Node *body = parse_list(parser);
     if (body == NULL) {
@@ -241,6 +248,7 @@ static Node *parse_pipe(Parser *parser) {
     // после пайпа должна быть вторая команда
     while (check_type(parser, TOKEN_PIPE) || check_type(parser, TOKEN_PIPE_ALL)) {
         TokenType operation = advance(parser)->type;
+        skip_newlines(parser);
         
         Node *right = parse_command(parser);
 
@@ -277,6 +285,7 @@ static Node *parse_and_or(Parser *parser) {
     // пока следующий && или || - добавляет узел
     while (check_type(parser, TOKEN_AND) || check_type(parser, TOKEN_OR)) {
         TokenType operation = advance(parser)->type;
+        skip_newlines(parser);
 
         Node *right = parse_pipe(parser);
 
@@ -313,12 +322,14 @@ static Node *parse_list(Parser *parser) {
 
     TokenType separator = cur_token(parser)->type;
 
-    if (separator != TOKEN_SEMICOLON && separator != TOKEN_AMPERSAND) {
+    if (separator != TOKEN_SEMICOLON && separator != TOKEN_AMPERSAND &&
+        separator != TOKEN_NEWLINE) {
         return left;
     }
 
-    // пропускаем separator
+    // пропускаем separator и лишние \n после него
     advance(parser);
+    skip_newlines(parser);
 
     // допускается если есть только левая часть(a ; или b &)
     Node *right = NULL;
@@ -335,7 +346,7 @@ static Node *parse_list(Parser *parser) {
     }
 
     NodeType node_type;
-    if (separator == TOKEN_SEMICOLON) {
+    if (separator == TOKEN_SEMICOLON || separator == TOKEN_NEWLINE) {
         node_type = NODE_SEQUENCE;
     } else {
         node_type = NODE_BACKGROUND;
@@ -353,6 +364,7 @@ Node *parse_tokens(const Token *tokens) {
     Parser parser;
     parser.tokens = tokens;
     parser.position = 0;
+    skip_newlines(&parser);
 
     if (check_type(&parser, TOKEN_END)) {
         return NULL;

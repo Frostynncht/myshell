@@ -56,6 +56,13 @@ static int builtin_wait(char **arg, int previous_status, int *end_shell) {
     return run_wait(arg);
 }
 
+static int builtin_umask(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_umask(arg);
+}
+
 static int builtin_exit(char **arg, int previous_status, int *end_shell) {
     int result = 2;
     if (get_exit_code(arg, previous_status, &result) == 1) {
@@ -75,6 +82,7 @@ static const BuiltinCommand builtins[] = {
     {"help", builtin_help},
     {"wait", builtin_wait},
     {"jobs", builtin_jobs},
+    {"umask", builtin_umask},
     {"exit", builtin_exit}
 };
 

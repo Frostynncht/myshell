@@ -11,6 +11,7 @@ typedef enum {
     TOKEN_AMPERSAND, // &
     TOKEN_AND, // &&
     TOKEN_SEMICOLON, // ;
+    TOKEN_NEWLINE, // \n
     TOKEN_LPAREN, // (
     TOKEN_RPAREN, // )
     TOKEN_RDWR, // <>
@@ -31,7 +32,8 @@ typedef struct {
 typedef enum {
     LINE_READY, // закончить чтение
     LINE_SLASH, // продолжить чтение после '\'
-    LINE_QUOTE // незакрытая кавычка(продолжить чтение)
+    LINE_QUOTE, // незакрытая кавычка(продолжить чтение)
+    LINE_CONTINUE // незакрытая скобка или оператор |, |&, &&, || 
 } LineState;
 
 // получает состояние строки перед чтением продолжения

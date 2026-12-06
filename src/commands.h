@@ -13,4 +13,6 @@ int run_help(void);
 
 int get_exit_code(char **arg, int last_status, int *exit_status);
 
+int run_umask(char **arg);
+
 #endif

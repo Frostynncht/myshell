@@ -3,6 +3,8 @@
 #include <string.h>
 #include "lexer.h"
 
+static int is_line_complete(const char *line);
+
 // определяет нужно ли читать после Enter
 LineState get_line_state(const char *line) {
     const char *ptr = line;
@@ -38,13 +40,16 @@ LineState get_line_state(const char *line) {
             if (*ptr == '"') {
                 quote = '\0';
             }
-        } else if (*ptr == '#' && word_start == 1) { // комментарий не влияет на продолжение команды
-            return LINE_READY;
+        } else if (*ptr == '#' && word_start == 1) { // комментарий пропускаем только до конца строки
+            while(*ptr != '\0' && *ptr != '\n') {
+                ptr++;
+            }
+            continue;
         } else if (*ptr == '\'' || *ptr == '"') { // открывающие кавычки
             quote = *ptr;
             word_start = 0; // слово началось 
         } else if (*ptr == ' ' || *ptr == '\t' || 
-        strchr("|&;()<>", *ptr) != NULL) {
+        strchr("|&;()<>\n", *ptr) != NULL) {
             word_start = 1; // слово может начаться
         } else { // обычные символы
             word_start = 0; // слово началось
@@ -55,6 +60,10 @@ LineState get_line_state(const char *line) {
 
     if (quote != '\0') { // если осталась незакрытая кавычка
         return LINE_QUOTE;
+    }
+
+    if (is_line_complete(line) == 0) {
+        return LINE_CONTINUE;
     }
 
     return LINE_READY;
@@ -86,9 +95,13 @@ Token *split_line(const char *line) {
             break;
         }
 
-        // обработка комментариев
+        // комментарий отбрасывается только до конца текущей строки
         if (*ptr == '#') {
-            break;
+            while (*ptr != '\0' && *ptr != '\n') {
+                ptr++;
+            }
+
+            continue;
         }
 
         // перевыделяем память если не хватает памяти под слова
@@ -169,6 +182,10 @@ Token *split_line(const char *line) {
                 type = TOKEN_RPAREN;
                 break;
 
+            case '\n':
+                type = TOKEN_NEWLINE;
+                break;
+
             default:
                 break;
         }
@@ -231,7 +248,7 @@ Token *split_line(const char *line) {
                 // если мы не в кавычках
                 if (quote == '\0') {
                     if (*ptr == ' ' || *ptr == '\t' || 
-                        strchr("|&;()<>", *ptr) != NULL) {
+                        strchr("|&;()<>\n", *ptr) != NULL) {
                         break;
                     }
 
@@ -296,6 +313,50 @@ void free_tokens(Token *tokens) {
     }
 
     free(tokens);
+}
+
+// возвращает 0 если нужно читать следующую строку
+static int is_line_complete(const char *line) {
+    Token *tokens = split_line(line);
+    if (tokens == NULL) { // при ошибке дальше строку не читаем
+        return 1;
+    }
+
+    int open_paren = 0;
+    TokenType last_type = TOKEN_END;
+
+    for (size_t i = 0; tokens[i].type != TOKEN_END; i++) {
+        TokenType type = tokens[i].type;
+
+        if (type == TOKEN_LPAREN) {
+            open_paren++;
+        } else if (type == TOKEN_RPAREN) {
+            if (open_paren == 0) { // лишняя закрывающая скобка
+                free_tokens(tokens);
+                return 1;
+            }
+            open_paren--;
+        }
+
+        if (type != TOKEN_NEWLINE) {
+            last_type = type;
+        }
+    }
+
+    free_tokens(tokens);
+
+    // если осталась незакрытая скобка
+    if (open_paren > 0) {
+        return 0;
+    }
+
+    // если строка оборвалась на операторе
+    if (last_type == TOKEN_PIPE || last_type == TOKEN_PIPE_ALL ||
+        last_type == TOKEN_AND || last_type == TOKEN_OR) {
+            return 0;
+    }
+
+    return 1;
 }
 
 void print_tokens(const Token *tokens) {

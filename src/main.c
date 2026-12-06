@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             if (interactive == 1) {
-                while(write(STDOUT_FILENO, "\n", 1) == -1) {
+                while(write(STDERR_FILENO, "\n", 1) == -1) {
                     if (errno == EINTR) {
                         continue;
                     }
@@ -140,7 +140,13 @@ int main(int argc, char **argv) {
         }
 
         // пустая строка или комментарий не содержит команды
-        if (tokens[0].type == TOKEN_END) {
+        size_t first = 0;
+
+        while (tokens[first].type == TOKEN_NEWLINE) {
+            first++;
+        }
+
+        if (tokens[first].type == TOKEN_END) {
             free_tokens(tokens);
 
             if (dump_ast == 1) {

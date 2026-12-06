@@ -118,7 +118,22 @@ static void run_simple_command(const Node *node, int previous_status, int pipe_s
     int result;
 
     // встроенные команды внутри конвейера выполняются в ребенке
-    if (is_builtin(node->simple.arg[0]) == 1) {
+    if (strcmp(node->simple.arg[0], "exec") == 0) {
+        if (node->simple.arg[1] == NULL) {
+            result = 0;
+        } else {
+            // arg + 1 пропускает "exec" и указывает на программу
+            int saved_errno = exec_program(node->simple.arg + 1);
+            result = 126;
+            
+            if (saved_errno == ENOENT) {
+                result = 127;
+            }
+
+            fprintf(stderr, "mysh: %s: %s\n", node->simple.arg[1], strerror(saved_errno));
+            _exit(result);
+        }
+    } else if (is_builtin(node->simple.arg[0]) == 1) {
         int end_shell = 0;
         result = run_builtin(node->simple.arg, previous_status, &end_shell);
     } else {
@@ -264,10 +279,16 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             break;
         // настраиваем ввод и вывод в ребенке
         } else if (pid == 0) {
-            // в интерактивном режиме переводим процесс в группу конвейера
-            if (interactive == 1 && setpgid(0, pgid) == -1) {
-                perror("mysh: setpgid");
-                _exit(1);
+            // в интерактивном режиме переводим процесс в группу конвейера и даем ей терминад
+            if (interactive == 1) {
+                if (setpgid(0, pgid) == -1) {
+                    perror("mysh: setpgid");
+                    _exit(1);
+                }
+
+                if (command == 0 && tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
+                    perror("mysh: tcsetpgrp");
+                }
             }
             // если есть предыдущая команда, то делаем ввод от предыдущей команды
             if (prev_read != -1 && copy_fd(prev_read, STDIN_FILENO) == -1) {
@@ -571,9 +592,15 @@ int run_simple_node(const Node *node, int interactive) {
         perror("mysh: fork");
         return 1;
     } else if (pid == 0) {
-        if (interactive == 1 && setpgid(0,0) == -1) {
-            perror("mysh: setpgid");
-            _exit(1);
+        if (interactive == 1) {
+            if (setpgid(0, 0) == -1) {
+                perror("mysh: setpgid");
+                _exit(1);
+            }
+
+            if (tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
+                perror("mysh: tcsetpgrp");
+            }
         }
 
         run_simple_command(node, 0, 0);
@@ -603,10 +630,16 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
         perror("mysh: fork");
         return 1;
     } else if (pid == 0) {
-        // переводим подоболочку в отдельную группу процессов
-        if (interactive == 1 && setpgid(0, 0) == -1) {
-            perror("mysh: setpgid");
-            _exit(1);
+        // переводим подоболочку в отдельную группу процессов и даем ей терминал
+        if (interactive == 1) {
+            if (setpgid(0, 0) == -1) {
+                perror("mysh: setpgid");
+                _exit(1);
+            }
+
+            if (tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
+                perror("mysh: tcsetpgrp");
+            }
         }
 
         run_subshell_command(node, previous_result, 0);
@@ -637,8 +670,8 @@ static int run_background_node(const Node *node, int previous_result, int intera
         perror("mysh: fork");
         return 1;
     } else if (pid == 0) {
-        // отделяем фоновый процесс от группы терминала
-        if (setpgid(0, 0) == -1) {
+        // в интерактивном режиме отделяем фоновый процесс от группы терминала
+        if (interactive == 1 && setpgid(0, 0) == -1) {
             perror("mysh: setpgid");
             _exit(1);
         }
@@ -653,7 +686,7 @@ static int run_background_node(const Node *node, int previous_result, int intera
         _exit(status);
     }
 
-    if (setpgid(pid, pid) == -1 && errno != EACCES && errno != ESRCH) {
+    if (interactive == 1 && setpgid(pid, pid) == -1 && errno != EACCES && errno != ESRCH) {
         perror("mysh: setpgid");
     }
 
@@ -673,6 +706,53 @@ static int run_background_node(const Node *node, int previous_result, int intera
     return 0;
 }
 
+// выполняет exec в оболочке
+static int run_exec_node(const Node *node, int *end_shell, int interactive) {
+    if (fflush(stdout) == EOF) {
+        perror("mysh: fflush");
+        return 1;
+    }
+
+    // перенаправления exec применяются навсегда и не восстанавливаются
+    if (run_redirect(node->redirects) == 0) {
+        if (interactive == 0) {
+            *end_shell = 1;
+        }
+        return 1;
+    }
+
+    // если после exec нет команды просто оставляем новые потоки у оболочки
+    if (node->simple.arg[1] == NULL) {
+        return 0;
+    }
+
+    // перед заменой образа процесса возвращаем обработку сигналов
+    if (reset_child_signal() == 0) {
+        return 1;
+    }
+
+    // arg + 1 массив аргументов без слова "exec"
+    int saved_errno = exec_program(node->simple.arg + 1);
+
+    // если exec не удался то в интерактивном режиме возвращаем сигналы оболочки
+    if (interactive == 1) {
+        signal(SIGINT, SIG_IGN);
+        signal(SIGQUIT, SIG_IGN);
+        signal(SIGTSTP, SIG_IGN);
+        signal(SIGTTIN, SIG_IGN);
+        signal(SIGTTOU, SIG_IGN);
+    } else {
+        *end_shell = 1;
+    }
+
+    int result = 126;
+    if (saved_errno == ENOENT) {
+        result = 127;
+    }
+
+    fprintf(stderr, "mysh: %s: %s\n", node->simple.arg[1], strerror(saved_errno));
+    return result;
+}
 
 // выполняет узел дерева и возвращает код последней команды
 int run_tree(const Node *node, int previous_result, int *end_shell, int interactive) {
@@ -682,6 +762,10 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
     
     switch (node->type) {
         case NODE_SIMPLE:
+            if (strcmp(node->simple.arg[0], "exec") == 0) {
+                return run_exec_node(node, end_shell, interactive);
+            }
+
             if (is_builtin(node->simple.arg[0]) == 1) {
                 return run_my_command_node(node, previous_result, end_shell);
             }

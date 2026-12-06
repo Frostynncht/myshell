@@ -69,7 +69,7 @@ static char *read_input(int interactive, int *input_error, const char **text) {
 
             // вывод приглашения при продолжении в терминале
             if (interactive == 1) {
-                if (printf("> ") < 0 || fflush(stdout) == EOF) {
+                if (fprintf(stderr, "> ") < 0 || fflush(stderr) == EOF) {
                     *input_error = 1;
                     perror("mysh: prompt");
                     free(line);
@@ -135,7 +135,7 @@ int print_prompt(void) {
     }
 
     // выводим текущую директорию и знак 
-    if (printf("%s$ ", dir) < 0 || fflush(stdout) == EOF) {
+    if (fprintf(stderr, "%s$ ", dir) < 0 || fflush(stderr) == EOF) {
         perror("mysh: prompt");
         free(dir);
         return 0;
