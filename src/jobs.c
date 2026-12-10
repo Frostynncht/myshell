@@ -642,3 +642,172 @@ int run_fg(char **arg) {
 
     return exit_code;
 }
+
+// пара имя сигнала и его числовой код
+typedef struct {
+    const char *name;
+    int sig;
+} SignalInfo;
+
+// таблица поддерживаемых сигналов
+static const SignalInfo signals[] = {
+    {"HUP", SIGHUP},
+    {"INT", SIGINT},
+    {"QUIT", SIGQUIT},
+    {"KILL", SIGKILL},
+    {"PIPE", SIGPIPE},
+    {"ALRM", SIGALRM},
+    {"TERM", SIGTERM},
+    {"USR1", SIGUSR1},
+    {"USR2", SIGUSR2},
+    {"CONT", SIGCONT},
+    {"STOP", SIGSTOP},
+    {"TSTP", SIGTSTP}
+};
+
+// переводит номер или имя сигнала в числовой код 
+static int get_signal_bumber(const char *text, int *sig) {
+    if (text == NULL || text[0] == '\0') {
+        return 0;
+    }
+
+    // если сигнал задан от 0 до 9 переводим строку в число
+    if (text[0] >= '0' && text[0] <= '9') {
+        int num = 0;
+
+        for (int i = 0; text[i] != '\0'; i++) {
+            if (text[i] < '0' || text[i] > '9') {
+                return 0;
+            }
+
+            // собираем число и проверяем что оно <= 64
+            num = num * 10 + (text[i] - '0');
+            if (num > 64) {
+                return 0;
+            }
+        }
+        *sig = num;
+        return 1;
+    }
+
+    // если имя начинается с SIG пропускаем их
+    if (strncmp(text, "SIG", 3) == 0) {
+        text += 3;
+    }
+
+    // ищем имя сигнала в таблицк
+    size_t count = sizeof(signals) / sizeof(signals[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(text, signals[i].name) == 0) {
+            *sig = signals[i].sig;
+            return 1;
+        }
+    }
+
+    return 0;
+}
+
+// отправляет сигнал процессам или заданиям
+int run_kill(char **arg) {
+    if (arg[1] == NULL) {
+        fprintf(stderr, "mysh: kill: missing arguments\n");
+        return 1;
+    }
+
+    int sig = SIGTERM;
+    int first_target = 1;
+
+    // при -s: сигнал в arg[2], цели с arg[3]
+    if (strcmp(arg[1], "-s") == 0) {
+        if (arg[2] == NULL) {
+            fprintf(stderr, "mysh: kill: missing signal after '-s'\n");
+            return 1;
+        }
+        if (get_signal_bumber(arg[2], &sig) == 0) {
+            fprintf(stderr, "mysh: kill: %s: invalid signal\n", arg[2]);
+            return 1;
+        }
+        first_target = 3;
+
+    // при -СИГНАЛ: сигнал в arg[1], цели с arg[2]
+    } else if (arg[1][0] == '-' && arg[1][1] != '\0') {
+        if (get_signal_bumber(arg[1] + 1, &sig) == 0) { // arg[1] + 1 пропускаем "-"
+            fprintf(stderr, "mysh: kill: %s: invalid signal\n", arg[1]);
+            return 1;
+        }
+        first_target = 2;
+    }
+
+    if (arg[first_target] == NULL) {
+        fprintf(stderr, "mysh: kill: missing target\n");
+        return 1;
+    }
+
+    // обновляем статусы фоновых задач
+    update_jobs();
+
+    // идем по целям и отправляем им сигнал
+    int status = 0;
+    for (int i = first_target; arg[i] != NULL; i++) {
+        if (arg[i][0] == '%') {
+            int index = find_job_index_by_spec(arg[i]);
+
+            if (index == -1 || jobs[index].state == JOB_DONE) {
+                fprintf(stderr, "mysh: kill: %s: no such job\n", arg[i]);
+                status = 1;
+                
+                continue;
+            } 
+
+            if (kill(-jobs[index].pgid, sig) == -1) {
+                perror("mysh: kill");
+                status = 1;
+            }
+            
+        // цель без % считаем pid-ом процесса
+        } else {
+            int pid = 0;
+
+            if (read_positive_int(arg[i], &pid) == 0) {
+                fprintf(stderr, "mysh: kill: %s: invalid pid\n", arg[i]);
+                status = 1;
+
+                continue;
+            }
+
+            if (kill((pid_t)pid, sig) == -1) {
+                perror("mysh: kill");
+                status = 1;
+            }
+        }
+    }
+
+    return status;
+}
+
+// удаляет задание и таблицы, но оставляет его работать
+int run_disown(char **arg) {
+    if (arg[1] != NULL && arg[2] != NULL) {
+        fprintf(stderr, "mysh: disown: too many arguments\n");
+        return 1;
+    }
+
+    update_jobs();
+
+    // ищем задание по спецификатору или текущее если аргумента нет
+    int index = find_job_index_by_spec(arg[1]);
+    if (index == -1 || jobs[index].state == JOB_DONE) {
+        if (arg[1] == NULL) {
+            fprintf(stderr, "mysh: disown: no current job\n");
+        } else {
+            fprintf(stderr, "mysh: disown: %s: no such job\n", arg[1]);
+        }
+
+        return 1;
+    }
+
+    // убираем запис из таблицы
+    remove_job(index);
+    
+    return 0;
+}

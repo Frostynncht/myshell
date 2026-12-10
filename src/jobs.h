@@ -33,4 +33,8 @@ int run_bg(char **arg);
 
 int run_fg(char **arg);
 
+int run_kill(char **arg);
+
+int run_disown(char **arg);
+
 #endif

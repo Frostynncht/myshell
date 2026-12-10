@@ -70,6 +70,20 @@ static int builtin_wait(char **arg, int previous_status, int *end_shell) {
     return run_wait(arg);
 }
 
+static int builtin_kill(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_kill(arg);
+}
+
+static int builtin_disown(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_disown(arg);
+}
+
 static int builtin_umask(char **arg, int previous_status, int *end_shell) {
     (void)previous_status;
     (void)end_shell;
@@ -98,6 +112,8 @@ static const BuiltinCommand builtins[] = {
     {"jobs", builtin_jobs},
     {"bg", builtin_bg},
     {"fg", builtin_fg},
+    {"kill", builtin_kill},
+    {"disown", builtin_disown},
     {"umask", builtin_umask},
     {"exit", builtin_exit}
 };
