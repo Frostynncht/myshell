@@ -10,7 +10,7 @@ typedef enum {
 } JobState;
 
 // подготавливает и освобождает таблицу заданий
-void init_jobs(void);
+void init_jobs(int interactive);
 void free_jobs(void);
 
 // добавляет задание в таблицу и возвращает его номер
@@ -28,5 +28,9 @@ void print_job_notifications(void);
 int run_jobs(char **arg);
 
 int run_wait(char **arg);
+
+int run_bg(char **arg);
+
+int run_fg(char **arg);
 
 #endif

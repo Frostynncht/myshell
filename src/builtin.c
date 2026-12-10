@@ -49,6 +49,20 @@ static int builtin_jobs(char **arg, int previous_status, int *end_shell) {
     return run_jobs(arg);
 }
 
+static int builtin_bg(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_bg(arg);
+}
+
+static int builtin_fg(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_fg(arg);
+}
+
 static int builtin_wait(char **arg, int previous_status, int *end_shell) {
     (void)previous_status;
     (void)end_shell;
@@ -82,6 +96,8 @@ static const BuiltinCommand builtins[] = {
     {"help", builtin_help},
     {"wait", builtin_wait},
     {"jobs", builtin_jobs},
+    {"bg", builtin_bg},
+    {"fg", builtin_fg},
     {"umask", builtin_umask},
     {"exit", builtin_exit}
 };

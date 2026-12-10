@@ -53,7 +53,7 @@ static int exec_program(char **arg) {
             dir_len++;
         }
 
-        // место для каталога, /, имени программы и нуля в конце
+        // место для каталога, имени программы, / и нуля в конце
         char *file_name = malloc(dir_len + name_len + 2);
         if (file_name == NULL) {
             return ENOMEM;

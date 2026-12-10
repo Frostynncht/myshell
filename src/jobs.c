@@ -3,6 +3,8 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <errno.h>
+#include <signal.h>
+#include <unistd.h>
 #include "jobs.h"
 
 typedef struct {
@@ -22,13 +24,20 @@ static Job *jobs = NULL;
 static int job_count = 0;
 static int job_capacity = 0;
 static int next_order = 1;
+static pid_t shell_pid = -1; // pid интерактивной оболочки или -1
 
 // подготавливает пустую таблицу заданий
-void init_jobs(void) {
+void init_jobs(int interactive) {
     jobs = NULL;
     job_count = 0;
     job_capacity = 0;
     next_order = 1;
+
+    if (interactive == 1) {
+        shell_pid = getpid();
+    } else {
+        shell_pid = -1;
+    }
 }
 
 // освобождает память всех заданий и таблицы
@@ -463,6 +472,169 @@ int run_wait(char **arg) {
     }
 
     // возвращаем код завершение и убираем из табллицы
+    int exit_code = get_job_exit_code(jobs[index].last_status);
+    if (jobs[index].state == JOB_DONE) {
+        remove_job(index);
+    }
+
+    return exit_code;
+}
+
+// продолжает остановленное задание в фоне без передачи терминала
+int run_bg(char **arg) {
+    // управление заданиями работает только в интерактивной оболочке
+    if (shell_pid == -1 || getpid() != shell_pid) {
+        fprintf(stderr, "mysh: bg: can only run in interactive shell\n");
+        return 1;
+    }
+
+    if (arg[1] != NULL && arg[2] != NULL) {
+        fprintf(stderr, "mysh: bg: too many arguments\n");
+        return 1;
+    }
+
+    update_jobs();
+
+    // ищем задание по спецификатору или текущее если нет спецификатора
+    int index = find_job_index_by_spec(arg[1]);
+    if (index == -1 || jobs[index].state == JOB_DONE) {
+        if (arg[1] == NULL) {
+            fprintf(stderr, "mysh: bg: no current job\n"); 
+        } else {
+            fprintf(stderr, "mysh: bg: %s: no such job\n", arg[1]);
+        }
+
+        return 1;
+    }
+
+    if (jobs[index].state == JOB_RUNNING) {
+        fprintf(stderr, "mysh: bg: job %d already in background\n", jobs[index].id);
+        return 0;
+    }
+
+    // - перед jobs[index].pgid отправляет SIGCONT всей группе процессов 
+    if (kill(-jobs[index].pgid, SIGCONT) == -1) {
+        perror("mysh: bg");
+        return 1;
+    }
+
+    jobs[index].state = JOB_RUNNING;
+    jobs[index].notified = 0;
+    jobs[index].order = next_order++;
+
+    if (printf("[%d]+ %s\n", jobs[index].id, jobs[index].command) < 0 ||
+        fflush(stdout) == EOF || ferror(stdout)) {
+            perror("mysh: bg");
+            return 1;
+    }
+
+    return 0;
+}
+
+// переводит задание на передний план и ждет его завершения или остановки
+int run_fg(char **arg) {
+    // управление заданиями работает только в интерактивной оболочке
+    if (shell_pid == -1 || getpid() != shell_pid) {
+        fprintf(stderr, "mysh: fg: can only run in interactive shell\n");
+        return 1;
+    } 
+
+    if (arg[1] != NULL && arg[2] != NULL) {
+        fprintf(stderr, "mysh: fg: too many arguments\n");
+        return 1;
+    }
+
+    update_jobs();
+
+    // ищем задание по спецификатору или текущее если нет спецификатора
+    int index = find_job_index_by_spec(arg[1]);
+    if (index == -1 || jobs[index].state == JOB_DONE) {
+        if (arg[1] == NULL) {
+            fprintf(stderr, "mysh: fg: no current job\n");
+        } else {
+            fprintf(stderr, "mysh: fg: %s: no such job\n", arg[1]);
+        }
+
+        return 1;
+    }
+
+    // перед ожиданием выводим текст запускаемого задания 
+    if (printf("%s\n", jobs[index].command) < 0 ||
+        fflush(stdout) == EOF || ferror(stdout)) {
+        perror("mysh: fg");
+        return 1;
+    } 
+
+    pid_t target_pgid = jobs[index].pgid;
+
+    // передаем терминал группе процессов задания
+    if (tcsetpgrp(STDIN_FILENO, target_pgid) == -1) {
+        perror("mysh: tcsetpgrp");
+        return 1;
+    }
+
+    // продолжаем работу группы процессов
+    if (kill(-target_pgid, SIGCONT) == -1) {
+        perror("mysh: fg");
+        if (tcsetpgrp(STDIN_FILENO, shell_pid) == -1) { // передаем терминал группе процессов
+            perror("mysh: tcsetpgrp");
+        }
+
+        return 1;
+    }
+
+    jobs[index].state = JOB_RUNNING;
+    jobs[index].notified = 0;
+    jobs[index].order = next_order++;
+
+    int stop_sig = SIGTSTP;
+
+    // ждем пока задание не завершится или остановится
+    while(index != -1 && jobs[index].state == JOB_RUNNING) {
+        int status;
+        pid_t pid = waitpid(-1, &status, WUNTRACED);
+
+        if (pid == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno != ECHILD) {
+                perror("mysh: waitpid");
+            }
+            break;
+        }
+
+        save_child_status(pid, status);
+
+        if (WIFSTOPPED(status) && find_job_index_by_pid(pid) == index) {
+            stop_sig = WSTOPSIG(status);
+        }
+
+        // ищем актуальную позицию задания в массиве по его pgid
+        index = -1;
+        for (int i = 0; i < job_count; i++) {
+            if(jobs[i].pgid == target_pgid) {
+                index = i;
+                break;
+            }
+        }
+    }
+
+    // возвращаем терминал оболочке
+    if (tcsetpgrp(STDIN_FILENO, shell_pid) == -1) {
+        perror("mysh: tcsetpgrp");
+    }
+
+    if (index == -1) {
+       return 1;
+    }
+
+    if (jobs[index].state == JOB_STOPPED) {
+        printf("\n[%d]+  %-24s%s\n", jobs[index].id, "Stopped", jobs[index].command);
+        fflush(stdout);
+        return 128 + stop_sig;
+    }
+
     int exit_code = get_job_exit_code(jobs[index].last_status);
     if (jobs[index].state == JOB_DONE) {
         remove_job(index);

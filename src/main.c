@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    init_jobs();
+    init_jobs(interactive);
 
     while (1) {
         update_jobs();
