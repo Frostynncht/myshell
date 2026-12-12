@@ -5,26 +5,11 @@
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <errno.h>
-#include <signal.h>
 #include "runner.h"
 #include "builtin.h"
 #include "jobs.h"
 #include "redirect.h"
-
-// возвращает обычную обработку сигналов в ребенке
-static int reset_child_signal(void) {
-    if (signal(SIGINT, SIG_DFL) == SIG_ERR ||
-    signal(SIGQUIT, SIG_DFL) == SIG_ERR ||
-    signal(SIGPIPE, SIG_DFL) == SIG_ERR ||
-    signal(SIGTSTP, SIG_DFL) == SIG_ERR ||
-    signal(SIGTTIN, SIG_DFL) == SIG_ERR ||
-    signal(SIGTTOU, SIG_DFL) == SIG_ERR) {
-        perror("mysh: signal");
-        return 0;
-    }
-
-    return 1;
-}
+#include "signals.h"
 
 // запускает пронрамме а при неудаче возвращает номер ошибки
 static int exec_program(char **arg) {
@@ -736,11 +721,7 @@ static int run_exec_node(const Node *node, int *end_shell, int interactive) {
 
     // если exec не удался то в интерактивном режиме возвращаем сигналы оболочки
     if (interactive == 1) {
-        signal(SIGINT, SIG_IGN);
-        signal(SIGQUIT, SIG_IGN);
-        signal(SIGTSTP, SIG_IGN);
-        signal(SIGTTIN, SIG_IGN);
-        signal(SIGTTOU, SIG_IGN);
+        set_shell_signals(1);
     } else {
         *end_shell = 1;
     }

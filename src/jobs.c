@@ -6,6 +6,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include "jobs.h"
+#include "signals.h"
 
 typedef struct {
     int id; // номер задания
@@ -643,70 +644,6 @@ int run_fg(char **arg) {
     return exit_code;
 }
 
-// пара имя сигнала и его числовой код
-typedef struct {
-    const char *name;
-    int sig;
-} SignalInfo;
-
-// таблица поддерживаемых сигналов
-static const SignalInfo signals[] = {
-    {"HUP", SIGHUP},
-    {"INT", SIGINT},
-    {"QUIT", SIGQUIT},
-    {"KILL", SIGKILL},
-    {"PIPE", SIGPIPE},
-    {"ALRM", SIGALRM},
-    {"TERM", SIGTERM},
-    {"USR1", SIGUSR1},
-    {"USR2", SIGUSR2},
-    {"CONT", SIGCONT},
-    {"STOP", SIGSTOP},
-    {"TSTP", SIGTSTP}
-};
-
-// переводит номер или имя сигнала в числовой код 
-static int get_signal_bumber(const char *text, int *sig) {
-    if (text == NULL || text[0] == '\0') {
-        return 0;
-    }
-
-    // если сигнал задан от 0 до 9 переводим строку в число
-    if (text[0] >= '0' && text[0] <= '9') {
-        int num = 0;
-
-        for (int i = 0; text[i] != '\0'; i++) {
-            if (text[i] < '0' || text[i] > '9') {
-                return 0;
-            }
-
-            // собираем число и проверяем что оно <= 64
-            num = num * 10 + (text[i] - '0');
-            if (num > 64) {
-                return 0;
-            }
-        }
-        *sig = num;
-        return 1;
-    }
-
-    // если имя начинается с SIG пропускаем их
-    if (strncmp(text, "SIG", 3) == 0) {
-        text += 3;
-    }
-
-    // ищем имя сигнала в таблицк
-    size_t count = sizeof(signals) / sizeof(signals[0]);
-    for (size_t i = 0; i < count; i++) {
-        if (strcmp(text, signals[i].name) == 0) {
-            *sig = signals[i].sig;
-            return 1;
-        }
-    }
-
-    return 0;
-}
-
 // отправляет сигнал процессам или заданиям
 int run_kill(char **arg) {
     if (arg[1] == NULL) {
@@ -723,7 +660,7 @@ int run_kill(char **arg) {
             fprintf(stderr, "mysh: kill: missing signal after '-s'\n");
             return 1;
         }
-        if (get_signal_bumber(arg[2], &sig) == 0) {
+        if (get_signal_number(arg[2], &sig) == 0) {
             fprintf(stderr, "mysh: kill: %s: invalid signal\n", arg[2]);
             return 1;
         }
@@ -731,7 +668,7 @@ int run_kill(char **arg) {
 
     // при -СИГНАЛ: сигнал в arg[1], цели с arg[2]
     } else if (arg[1][0] == '-' && arg[1][1] != '\0') {
-        if (get_signal_bumber(arg[1] + 1, &sig) == 0) { // arg[1] + 1 пропускаем "-"
+        if (get_signal_number(arg[1] + 1, &sig) == 0) { // arg[1] + 1 пропускаем "-"
             fprintf(stderr, "mysh: kill: %s: invalid signal\n", arg[1]);
             return 1;
         }
@@ -759,9 +696,20 @@ int run_kill(char **arg) {
                 continue;
             } 
 
-            if (kill(-jobs[index].pgid, sig) == -1) {
-                perror("mysh: kill");
-                status = 1;
+            if (shell_pid != -1 && getpid() == shell_pid) {
+                // в интерактивном режиме отправляем сигнал всей группе
+                if (kill(-jobs[index].pgid, sig) == -1) {
+                    perror("mysh: kill");
+                    status = 1;
+                }
+            // в неинтерактивном отдельной группы нет, отправляем по pid процессов
+            } else {
+                for (int j = 0; j < jobs[index].pid_count; j++) {
+                    if (kill(jobs[index].pids[j], sig) == -1) {
+                        perror("mysh: kill");
+                        status = 1;
+                    }
+                }
             }
             
         // цель без % считаем pid-ом процесса
@@ -808,6 +756,29 @@ int run_disown(char **arg) {
 
     // убираем запис из таблицы
     remove_job(index);
-    
+
     return 0;
+}
+
+// при выходе из интерактивной оболочки посылает SIGHUP всем заданиям которые != DONE
+void send_sighup(void) {
+    update_jobs();
+
+    for (int i = 0; i < job_count; i++) {
+        if (jobs[i].state == JOB_DONE) {
+            continue;
+        }
+
+        // отправляем SIGHUP всем заданиям которые != DONE
+        if (kill(-jobs[i].pgid, SIGHUP) == -1 && errno != ESRCH) {
+            perror("mysh: kill");
+        }
+
+        // будим остановленные задания(которые уже получили SIGHUP)
+        if (jobs[i].state == JOB_STOPPED) {
+            if (kill(-jobs[i].pgid, SIGCONT) == -1 && errno != ESRCH) {
+                perror("mysh: kill");
+            }
+        }
+    }
 }

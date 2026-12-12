@@ -2,7 +2,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
-#include <signal.h>
 #include <errno.h>
 #include "lexer.h"
 #include "runner.h"
@@ -10,16 +9,12 @@
 #include "input.h"
 #include "parser.h"
 #include "jobs.h"
+#include "signals.h"
 
 // настраивает группу процессов и сигнали для интерактивной оболочки
 static int init_terminal(void) {
     // оболочка ингорирует сигналы терминала
-    if (signal(SIGINT, SIG_IGN) == SIG_ERR ||
-    signal(SIGQUIT, SIG_IGN) == SIG_ERR ||
-    signal(SIGTSTP, SIG_IGN) == SIG_ERR ||
-    signal(SIGTTIN, SIG_IGN) == SIG_ERR ||
-    signal(SIGTTOU, SIG_IGN) == SIG_ERR) {
-        perror("mysh: signal");
+    if (set_shell_signals(1) == 0) {
         return 0;
     }
 
@@ -73,13 +68,12 @@ int main(int argc, char **argv) {
         if (init_terminal() == 0) {
             return 1;
         } 
-    } else if (signal(SIGINT, SIG_IGN) == SIG_ERR ||
-        signal(SIGQUIT, SIG_IGN) == SIG_ERR) {
-        perror("mysh: signal");
+    } else if (set_shell_signals(0) == 0) {
         return 1;
     }
 
     init_jobs(interactive);
+    int exit_warned = 0; // выводилось ли предупреждение о остановленных заданиях
 
     while (1) {
         update_jobs();
@@ -185,9 +179,25 @@ int main(int argc, char **argv) {
         free_tokens(tokens);
 
         if (end_shell == 1) {
-            free_jobs();
-            return last_status;
+            if (interactive == 1) {
+                update_jobs();
+
+                if (exit_warned == 0 && have_stopped_jobs() == 1) {
+                    fprintf(stderr, "mysh: exit: have stopped jobs\n");
+                    exit_warned = 1;
+                    last_status = 1;
+                    continue;
+                }
+            }
+            break;
         }
+
+        // если команда не exit, то сбрасываем флаг
+        exit_warned = 0;
+    }
+
+    if (interactive == 1) {
+        send_sighup();
     }
 
     free_jobs();
