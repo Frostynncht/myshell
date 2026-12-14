@@ -2,9 +2,11 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <errno.h>
+#include <string.h>
 #include "input.h"
 #include "commands.h"
 #include "lexer.h"
+#include "terminal.h"
 
 static char *read_input(int interactive, int *input_error, const char **text) {
     *input_error = 0;
@@ -112,9 +114,106 @@ static char *read_input(int interactive, int *input_error, const char **text) {
     return line;
 }
 
+// читаем команлу с терминала через raw mode с поддержкой переноса строк
+static char *read_interactive(int *input_error) {
+    *input_error = 0;
+    size_t capacity = 64;
+    size_t len = 0;
+    char *line = malloc(capacity);
+    if (line == NULL) {
+        *input_error = 1;
+        perror("mysh: malloc");
+        return NULL;
+    }
+
+    line[0] = '\0';
+    
+    // читаем по одной строке, склеиваем пока команда не закончится
+    while (1) {
+        EditStatus status;
+        char *part = terminal_getline(&status);
+
+        if (status == EDIT_ERROR) {
+            *input_error = 1;
+            free(line);
+            return NULL;
+        }
+
+        if (status == EDIT_CANCEL) {
+            // после ctrl+c выбрасываем ввод и возвращаем пустую строко для нового приглашения
+            line[0] = '\0';
+            return line;
+        }
+
+        if (status == EDIT_EOF) {
+            // на пустой строке ctrl+d завершает mysh
+            if (len == 0) {
+                free(line);
+                return NULL;
+            }
+
+            // если ctrl+d посреди незаконченной команды отдаем что есть для ошибки синтаксиса
+            fprintf(stderr, "\n");
+            return line;
+        }
+
+        size_t part_len = strlen(part);
+
+        // расширяем буфер под старую строку + новую часть + \n + \0
+        while (len + part_len + 2 > capacity) {
+            capacity *= 2;
+            char *new_line = realloc(line, capacity);
+            if (new_line == NULL) {
+                *input_error = 1;
+                perror("mysh: realloc");
+                free(part);
+                free(line);
+                return NULL;
+            }
+
+            line = new_line;
+        }
+
+        // дописываем прочитанную часть в конец общей строки
+        memcpy(line + len, part, part_len);
+        len += part_len;
+        line[len] = '\0';
+        free(part);
+
+        LineState state = get_line_state(line);
+        
+        if (state == LINE_READY) {
+            return line;
+        }
+
+        if (state == LINE_SLASH) {
+            // убираем завершающий '\' перед соединением со следующей строкой
+            len--;
+            line[len] = '\0';
+        } else {
+            // сохраняем перенос строки внутри незакрытой кавычки, скобки, после оператора
+            line[len] = '\n';
+            len++;
+            line[len] = '\0';
+        }
+
+        // печатаем вторичное приглашение для продолжения команды
+        if (fprintf(stderr, "> ") < 0 || fflush(stderr) == EOF) {
+            *input_error = 1;
+            perror("mysh: prompt");
+            free(line);
+            return NULL;
+        }
+    }
+}
+
 // читает команду из стандартного ввода
 char *read_line(int interactive, int *input_error) {
-    return read_input(interactive, input_error, NULL);
+    if (interactive == 1) {
+        return read_interactive(input_error);
+    }
+
+    return read_input(0, input_error, NULL);
 }
 
 // читает команду из строки аргумента -c
