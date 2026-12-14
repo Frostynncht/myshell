@@ -1,3 +1,5 @@
+// редактирование строки в raw mode через termios
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,10 +12,10 @@ typedef enum {
     KEY_ERROR = -2,
     KEY_EOF = -1, // закрыт поток ввода
     KEY_UNKNOWN = 256,
-    KEY_CTRL_C, // \x03       ctrl+c     
-    KEY_CTRL_D, // \x04       ctrl+d     
-    KEY_LEFT, // \x1b[D
-    KEY_RIGHT, // \x1b[C
+    KEY_CTRL_C,   // \x03       ctrl+c
+    KEY_CTRL_D,   // \x04       ctrl+d
+    KEY_LEFT,     // \x1b[D
+    KEY_RIGHT,    // \x1b[C
     KEY_BACKSPACE // \b или \x7f
 } InputKey;
 
@@ -39,15 +41,16 @@ static int read_byte(unsigned char *ch) {
 
 // включает raw mode и сохраняет исходные настройки в old_mode
 static int terminal_init(struct termios *old_mode) {
-    if (tcgetattr(STDIN_FILENO, old_mode) ==  -1) {
+    if (tcgetattr(STDIN_FILENO, old_mode) == -1) {
         perror("mysh: tcgetattr");
         return 0;
     }
 
     struct termios mode = *old_mode;
-    mode.c_lflag &= (tcflag_t)~(ICANON | ECHO | ISIG); // выключаем построчный ввод, автопечать и сигналы ctrl+c/z
-    mode.c_cc[VMIN] = 1; // ждем минимум 1 байт для чтения
-    mode.c_cc[VTIME] = 0; // без времени ожидания(ждем только одно нажатие)
+    mode.c_lflag &= (tcflag_t) ~(ICANON | ECHO |
+                                 ISIG); // выключаем построчный ввод, автопечать и сигналы ctrl+c/z
+    mode.c_cc[VMIN] = 1;                // ждем минимум 1 байт для чтения
+    mode.c_cc[VTIME] = 0;               // без времени ожидания(ждем только одно нажатие)
 
     // применяем новые настройки к терминалу прямо сейчас
     if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1) {
@@ -72,7 +75,7 @@ static int terminal_restore(const struct termios *old_mode) {
 static int terminal_input(void) {
     unsigned char ch = 0;
     int result = read_byte(&ch);
-    
+
     if (result == -1) {
         perror("mysh: read");
         return KEY_ERROR;
@@ -109,7 +112,8 @@ static int terminal_input(void) {
         if (seq[1] >= '0' && seq[1] <= '9') {
             // после ESC + [ + цифра - выбрасываем последующие байты
             unsigned char tail = 0;
-            while(read_byte(&tail) == 1 && tail != '~') {}
+            while (read_byte(&tail) == 1 && tail != '~') {
+            }
         }
     }
 
@@ -127,7 +131,7 @@ char *terminal_getline(EditStatus *status) {
     }
 
     size_t capacity = 64;
-    size_t len = 0; // cколько символов сейчас в строке
+    size_t len = 0;      // cколько символов сейчас в строке
     size_t position = 0; // позиция где сейчас стоит курсор
     char *buf = malloc(capacity);
     if (buf == NULL) {
@@ -142,110 +146,111 @@ char *terminal_getline(EditStatus *status) {
         int key = terminal_input();
 
         switch (key) {
-            case KEY_ERROR:
-                *status = EDIT_ERROR;
-                running = 0;
-                break;
-            
-            case KEY_EOF:
-                if (len > 0) {
-                    *status = EDIT_OK;
-                } else {
-                    *status = EDIT_EOF;
-                }
+        case KEY_ERROR:
+            *status = EDIT_ERROR;
+            running = 0;
+            break;
 
-                running = 0;
-                break;
-
-            case KEY_CTRL_D:
-                // ctrl+d завершает ввод если строка пустая
-                if (len == 0) {
-                    *status = EDIT_EOF;
-                    running = 0;
-                }
-
-                break;
-
-            case KEY_CTRL_C:
-                fprintf(stderr, "^C\n");
-                *status = EDIT_CANCEL;
-                running = 0;
-                break;
-
-            case '\n':
-            case '\r':
-                fprintf(stderr, "\n");
+        case KEY_EOF:
+            if (len > 0) {
                 *status = EDIT_OK;
+            } else {
+                *status = EDIT_EOF;
+            }
+
+            running = 0;
+            break;
+
+        case KEY_CTRL_D:
+            // ctrl+d завершает ввод если строка пустая
+            if (len == 0) {
+                *status = EDIT_EOF;
                 running = 0;
-                break;
+            }
 
-            case KEY_LEFT:
-                if (position > 0) {
-                    position--;
-                    fprintf(stderr, "\x1b[D"); // двигаем курсор влево на 1
+            break;
+
+        case KEY_CTRL_C:
+            fprintf(stderr, "^C\n");
+            *status = EDIT_CANCEL;
+            running = 0;
+            break;
+
+        case '\n':
+        case '\r':
+            fprintf(stderr, "\n");
+            *status = EDIT_OK;
+            running = 0;
+            break;
+
+        case KEY_LEFT:
+            if (position > 0) {
+                position--;
+                fprintf(stderr, "\x1b[D"); // двигаем курсор влево на 1
+            }
+
+            break;
+
+        case KEY_RIGHT:
+            if (position < len) {
+                position++;
+                fprintf(stderr, "\x1b[C"); // двигаем курсор вправо на 1
+            }
+
+            break;
+
+        case KEY_BACKSPACE:
+            if (position > 0) {
+                // сдвигаем хвост влево на 1 перекрывая удаляемый символ
+                memmove(buf + position - 1, buf + position, len - position);
+                position--;
+                len--;
+
+                fprintf(stderr, "\x1b[D");
+                // печатаем на экран len - position элементов с позиции buf + position размером 1
+                // потоком stderr
+                fwrite(buf + position, 1, len - position, stderr);
+                fprintf(stderr, "\x1b[K"); // стираем лишний старый символ в конце
+
+                if (len > position) {
+                    fprintf(stderr, "\x1b[%zuD", len - position);
                 }
+            }
 
-                break;
+            break;
 
-            case KEY_RIGHT:
-                if (position < len) {
-                    position++;
-                    fprintf(stderr, "\x1b[C"); // двигаем курсор вправо на 1
-                }
-
-                break;
-
-            case KEY_BACKSPACE:
-                if (position > 0) {
-                    // сдвигаем хвост влево на 1 перекрывая удаляемый символ
-                    memmove(buf + position - 1, buf + position, len - position);
-                    position--;
-                    len--;
-
-                    fprintf(stderr, "\x1b[D");
-                    // печатаем на экран len - position элементов с позиции buf + position размером 1 потоком stderr
-                    fwrite(buf + position, 1, len - position, stderr);
-                    fprintf(stderr, "\x1b[K"); // стираем лишний старый символ в конце
-
-                    if (len > position) {
-                        fprintf(stderr, "\x1b[%zuD", len - position);
+        default:
+            // принимаем только обычные символы
+            if (key >= 32 && key <= 126) {
+                if (len + 1 >= capacity) {
+                    capacity *= 2;
+                    char *new_buf = realloc(buf, capacity);
+                    if (new_buf == NULL) {
+                        perror("mysh: realloc");
+                        *status = EDIT_ERROR;
+                        running = 0;
+                        break;
                     }
+
+                    buf = new_buf;
                 }
 
-                break;
+                // сдвигаем хвост право и ставим новый символ на освободившуюся позицию
+                memmove(buf + position + 1, buf + position, len - position);
+                buf[position] = (char)key;
+                position++;
+                len++;
 
-            default:
-                // принимаем только обычные символы
-                if (key >= 32 && key <= 126) {
-                    if (len + 1 >= capacity) {
-                        capacity *= 2;
-                        char *new_buf = realloc(buf, capacity);
-                        if (new_buf == NULL) {
-                            perror("mysh: realloc");
-                            *status = EDIT_ERROR;
-                            running = 0;
-                            break;
-                        }
-                        
-                        buf = new_buf;
-                    }
+                // печатаем новую букву и все что было справо от нее
+                fwrite(buf + position - 1, 1, len - position + 1, stderr);
 
-                    // сдвигаем хвост право и ставим новый символ на освободившуюся позицию
-                    memmove(buf + position + 1, buf + position, len - position);
-                    buf[position] = (char)key;
-                    position++;
-                    len++;
-
-                    // печатаем новую букву и все что было справо от нее
-                    fwrite(buf + position - 1, 1, len - position + 1, stderr);
-
-                    // возвращаем курсор на место после fwrite
-                    if (len > position) {
-                        fprintf(stderr, "\x1b[%zuD", len - position);
-                    }
+                // возвращаем курсор на место после fwrite
+                if (len > position) {
+                    fprintf(stderr, "\x1b[%zuD", len - position);
                 }
+            }
 
-                break;
+            break;
         }
 
         // сразу выводим изменения на экран

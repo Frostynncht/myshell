@@ -1,3 +1,5 @@
+// структуры и функции работы с деревом команд (AST)
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,29 +29,29 @@ Node *create_node(NodeType type) {
 
 static const char *node_type_name(NodeType type) {
     switch (type) {
-        case NODE_SIMPLE:
-            return "SIMPLE";
+    case NODE_SIMPLE:
+        return "SIMPLE";
 
-        case NODE_SUBSHELL:
-            return "SUBSHELL";
+    case NODE_SUBSHELL:
+        return "SUBSHELL";
 
-        case NODE_PIPE:
-            return "PIPE";
+    case NODE_PIPE:
+        return "PIPE";
 
-        case NODE_PIPE_ALL:
-            return "PIPE_ALL";
+    case NODE_PIPE_ALL:
+        return "PIPE_ALL";
 
-        case NODE_AND:
-            return "AND";
+    case NODE_AND:
+        return "AND";
 
-        case NODE_OR:
-            return "OR";
+    case NODE_OR:
+        return "OR";
 
-        case NODE_SEQUENCE:
-            return "SEQUENCE";
+    case NODE_SEQUENCE:
+        return "SEQUENCE";
 
-        case NODE_BACKGROUND:
-            return "BACKGROUND";
+    case NODE_BACKGROUND:
+        return "BACKGROUND";
     }
 
     return "UNKNOWN";
@@ -77,7 +79,6 @@ void free_tree(Node *node) {
         return;
     }
 
-
     if (node->type == NODE_SIMPLE) {
         for (size_t i = 0; i < node->simple.arg_count; i++) {
             free(node->simple.arg[i]);
@@ -87,7 +88,7 @@ void free_tree(Node *node) {
         free_tree(node->op.left);
         free_tree(node->op.right);
     }
-    
+
     free_redirects(node->redirects);
     free(node);
 }
@@ -95,26 +96,26 @@ void free_tree(Node *node) {
 // переводит тип перенаправления в строку
 static const char *redirect_op_text(TokenType type) {
     switch (type) {
-        case TOKEN_INPUT:
-            return "<";
+    case TOKEN_INPUT:
+        return "<";
 
-        case TOKEN_RDWR:
-            return "<>";
+    case TOKEN_RDWR:
+        return "<>";
 
-        case TOKEN_OUTPUT:
-            return ">";
+    case TOKEN_OUTPUT:
+        return ">";
 
-        case TOKEN_APPEND:
-            return ">>";
+    case TOKEN_APPEND:
+        return ">>";
 
-        case TOKEN_OUTPUT_ALL:
-            return "&>";
+    case TOKEN_OUTPUT_ALL:
+        return "&>";
 
-        case TOKEN_APPEND_ALL:
-            return "&>>";
+    case TOKEN_APPEND_ALL:
+        return "&>>";
 
-        default:
-            return ">";
+    default:
+        return ">";
     }
 }
 
@@ -141,7 +142,6 @@ void print_tree(const Node *node, int level) {
         printf(" %s %s", redirect_op_text(redirect->type), redirect->file_name);
         redirect = redirect->next;
     }
-
 
     printf("\n");
 
@@ -180,7 +180,7 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
 
     // склевиаем аргументы через пробел
     if (node->type == NODE_SIMPLE) {
-        for(size_t i = 0; i < node->simple.arg_count; i++) {
+        for (size_t i = 0; i < node->simple.arg_count; i++) {
             if (i > 0 && add_text(line, len, cap, " ") == 0) {
                 return 0;
             }
@@ -188,17 +188,16 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
                 return 0;
             }
         }
-    // берем в скобки все что лежит в левой ветке
+        // берем в скобки все что лежит в левой ветке
     } else if (node->type == NODE_SUBSHELL) {
         if (add_text(line, len, cap, "(") == 0 ||
-        write_node_text(node->op.left, line, len, cap) == 0 ||
-        add_text(line, len, cap, ")") == 0) {
+            write_node_text(node->op.left, line, len, cap) == 0 ||
+            add_text(line, len, cap, ")") == 0) {
             return 0;
-        } 
-    // левая ветка потом знак оператора потом правая ветка
-    } else if (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL || 
-    node->type == NODE_AND || node->type == NODE_OR || 
-    node->type == NODE_SEQUENCE) {
+        }
+        // левая ветка потом знак оператора потом правая ветка
+    } else if (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL || node->type == NODE_AND ||
+               node->type == NODE_OR || node->type == NODE_SEQUENCE) {
         const char *op = " | ";
         if (node->type == NODE_PIPE_ALL) {
             op = " |& ";
@@ -215,30 +214,30 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
         }
         if (node->op.right != NULL) {
             if (add_text(line, len, cap, op) == 0 ||
-            write_node_text(node->op.right, line, len, cap) == 0) {
+                write_node_text(node->op.right, line, len, cap) == 0) {
                 return 0;
             }
-        // для ; без правой команды
+            // для ; без правой команды
         } else if (node->type == NODE_SEQUENCE) {
             if (add_text(line, len, cap, ";") == 0) {
                 return 0;
             }
         }
-    // сначала левая часть потом " &" в конце
+        // сначала левая часть потом " &" в конце
     } else if (node->type == NODE_BACKGROUND) {
         if (write_node_text(node->op.left, line, len, cap) == 0 ||
-        add_text(line, len, cap, " &") == 0) {
+            add_text(line, len, cap, " &") == 0) {
             return 0;
         }
     }
 
     // дописываем перенаправления этого узла
     const Redirection *redirection = node->redirects;
-    while(redirection != NULL) {
+    while (redirection != NULL) {
         if (add_text(line, len, cap, " ") == 0 ||
-        add_text(line, len, cap, redirect_op_text(redirection->type)) == 0 ||
-        add_text(line, len, cap, " ") == 0 ||
-        add_text(line, len, cap, redirection->file_name) == 0) {
+            add_text(line, len, cap, redirect_op_text(redirection->type)) == 0 ||
+            add_text(line, len, cap, " ") == 0 ||
+            add_text(line, len, cap, redirection->file_name) == 0) {
             return 0;
         }
         redirection = redirection->next;

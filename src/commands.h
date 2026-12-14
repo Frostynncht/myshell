@@ -1,3 +1,5 @@
+// реализация встроенных команд cd, pwd, echo, help, exit, umask
+
 #ifndef COMMANDS_H
 #define COMMANDS_H
 

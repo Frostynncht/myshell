@@ -1,3 +1,5 @@
+// лексический разбор строки с учетом кавычек и переносов
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,7 +14,7 @@ LineState get_line_state(const char *line) {
     // для определения комментария в начале слова
     int word_start = 1;
 
-    while(*ptr != '\0') {
+    while (*ptr != '\0') {
         // в одинарных кавычках ищем только закрывающую
         if (quote == '\'') {
             if (*ptr == '\'') {
@@ -40,18 +42,18 @@ LineState get_line_state(const char *line) {
             if (*ptr == '"') {
                 quote = '\0';
             }
-        } else if (*ptr == '#' && word_start == 1) { // комментарий пропускаем только до конца строки
-            while(*ptr != '\0' && *ptr != '\n') {
+        } else if (*ptr == '#' &&
+                   word_start == 1) { // комментарий пропускаем только до конца строки
+            while (*ptr != '\0' && *ptr != '\n') {
                 ptr++;
             }
             continue;
         } else if (*ptr == '\'' || *ptr == '"') { // открывающие кавычки
             quote = *ptr;
-            word_start = 0; // слово началось 
-        } else if (*ptr == ' ' || *ptr == '\t' || 
-        strchr("|&;()<>\n", *ptr) != NULL) {
+            word_start = 0; // слово началось
+        } else if (*ptr == ' ' || *ptr == '\t' || strchr("|&;()<>\n", *ptr) != NULL) {
             word_start = 1; // слово может начаться
-        } else { // обычные символы
+        } else {            // обычные символы
             word_start = 0; // слово началось
         }
 
@@ -86,7 +88,7 @@ Token *split_line(const char *line) {
     // разбиваем строку на аргументы
     while (*ptr != '\0') {
         // пропуск пробелов и табуляции
-        while(*ptr == ' ' || *ptr == '\t') {
+        while (*ptr == ' ' || *ptr == '\t') {
             ptr++;
         }
 
@@ -108,7 +110,7 @@ Token *split_line(const char *line) {
         if (position >= capacity - 1) {
             capacity *= 2;
             Token *new_tokens = realloc(tokens, capacity * sizeof(Token));
-            
+
             if (new_tokens == NULL) {
                 perror("mysh: realloc");
                 exit(1);
@@ -123,91 +125,90 @@ Token *split_line(const char *line) {
 
         // проверка на операторы(сначала двойные)
         switch (*ptr) {
-            case '|':
-                if (ptr[1] == '|') {
-                    type = TOKEN_OR;
-                    len = 2;
-                } else if (ptr[1] == '&') {
-                    type = TOKEN_PIPE_ALL;
-                    len = 2;
+        case '|':
+            if (ptr[1] == '|') {
+                type = TOKEN_OR;
+                len = 2;
+            } else if (ptr[1] == '&') {
+                type = TOKEN_PIPE_ALL;
+                len = 2;
+            } else {
+                type = TOKEN_PIPE;
+            }
+            break;
+
+        case '&':
+            if (ptr[1] == '&') {
+                type = TOKEN_AND;
+                len = 2;
+            } else if (ptr[1] == '>') {
+                if (ptr[2] == '>') {
+                    type = TOKEN_APPEND_ALL;
+                    len = 3;
                 } else {
-                    type = TOKEN_PIPE;
-                }
-                break;
-            
-            case '&':
-                if (ptr[1] == '&') {
-                    type = TOKEN_AND;
+                    type = TOKEN_OUTPUT_ALL;
                     len = 2;
-                } else if (ptr[1] == '>') {
-                    if (ptr[2] == '>') {
-                        type = TOKEN_APPEND_ALL;
-                        len = 3;
-                    } else {
-                        type = TOKEN_OUTPUT_ALL;
-                        len = 2;
-                    }
-                } else {
-                    type = TOKEN_AMPERSAND;
                 }
-                break;
-            
-            case '>':
-                if (ptr[1] == '>') {
-                    type = TOKEN_APPEND;
-                    len = 2;
-                } else {
-                    type = TOKEN_OUTPUT;
-                }
-                break;
+            } else {
+                type = TOKEN_AMPERSAND;
+            }
+            break;
 
-            case '<':
-                if (ptr[1] == '>') {
-                    type = TOKEN_RDWR;
-                    len = 2;
-                } else {
-                    type = TOKEN_INPUT;
-                }
-                break;
+        case '>':
+            if (ptr[1] == '>') {
+                type = TOKEN_APPEND;
+                len = 2;
+            } else {
+                type = TOKEN_OUTPUT;
+            }
+            break;
 
-            case ';':
-                type = TOKEN_SEMICOLON;
-                break;
+        case '<':
+            if (ptr[1] == '>') {
+                type = TOKEN_RDWR;
+                len = 2;
+            } else {
+                type = TOKEN_INPUT;
+            }
+            break;
 
-            case '(':
-                type = TOKEN_LPAREN;
-                break;
+        case ';':
+            type = TOKEN_SEMICOLON;
+            break;
 
-            case ')':
-                type = TOKEN_RPAREN;
-                break;
+        case '(':
+            type = TOKEN_LPAREN;
+            break;
 
-            case '\n':
-                type = TOKEN_NEWLINE;
-                break;
+        case ')':
+            type = TOKEN_RPAREN;
+            break;
 
-            default:
-                break;
+        case '\n':
+            type = TOKEN_NEWLINE;
+            break;
+
+        default:
+            break;
         }
 
         // если это не оператор, то ищем слово
-        if (type == TOKEN_WORD) { 
+        if (type == TOKEN_WORD) {
             // проверяем номер дескриптора перед < или >
             const char *number_ptr = ptr;
 
-            while(*number_ptr >= '0' && *number_ptr <= '9') {
+            while (*number_ptr >= '0' && *number_ptr <= '9') {
                 number_ptr++;
             }
 
-            if (number_ptr != ptr && 
-                (*number_ptr == '<' || *number_ptr == '>')) {
+            if (number_ptr != ptr && (*number_ptr == '<' || *number_ptr == '>')) {
                 fprintf(stderr, "mysh: redirection with descriptor not supported\n");
-            
+
                 // помечаем конец массива для освобождения
                 tokens[position].type = TOKEN_END;
                 tokens[position].text = NULL;
                 free_tokens(tokens);
-                
+
                 return NULL;
             }
 
@@ -234,8 +235,7 @@ Token *split_line(const char *line) {
                     }
 
                     // если мы не в кавычках или после \ стоит " или \, то печатаем их
-                    if (quote == '\0' || 
-                        ptr[1] == '"' || ptr[1] == '\\') {
+                    if (quote == '\0' || ptr[1] == '"' || ptr[1] == '\\') {
                         // пропускаем \ и записываем следующий символ в word
                         ptr++;
                         word[word_len] = *ptr;
@@ -247,8 +247,7 @@ Token *split_line(const char *line) {
 
                 // если мы не в кавычках
                 if (quote == '\0') {
-                    if (*ptr == ' ' || *ptr == '\t' || 
-                        strchr("|&;()<>\n", *ptr) != NULL) {
+                    if (*ptr == ' ' || *ptr == '\t' || strchr("|&;()<>\n", *ptr) != NULL) {
                         break;
                     }
 
@@ -351,9 +350,9 @@ static int is_line_complete(const char *line) {
     }
 
     // если строка оборвалась на операторе
-    if (last_type == TOKEN_PIPE || last_type == TOKEN_PIPE_ALL ||
-        last_type == TOKEN_AND || last_type == TOKEN_OR) {
-            return 0;
+    if (last_type == TOKEN_PIPE || last_type == TOKEN_PIPE_ALL || last_type == TOKEN_AND ||
+        last_type == TOKEN_OR) {
+        return 0;
     }
 
     return 1;
@@ -368,25 +367,25 @@ void print_tokens(const Token *tokens) {
         }
 
         for (const char *ptr = tokens[i].text; *ptr != '\0'; ptr++) {
-            switch(*ptr) {
-                case '\n':
-                    printf("\\n");
-                    break;
-                case '\t':
-                    printf("\\t");
-                    break;
-                case '\\':
-                    printf("\\\\");
-                    break;
-                case '"':
-                    printf("\\\"");
-                    break;
-                default:
-                    putchar(*ptr);
-                    break;
+            switch (*ptr) {
+            case '\n':
+                printf("\\n");
+                break;
+            case '\t':
+                printf("\\t");
+                break;
+            case '\\':
+                printf("\\\\");
+                break;
+            case '"':
+                printf("\\\"");
+                break;
+            default:
+                putchar(*ptr);
+                break;
             }
         }
-        
+
         printf("\"\n");
     }
 

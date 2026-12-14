@@ -1,13 +1,11 @@
+// таблица заданий и команды jobs, fg, bg, kill, wait, disown
+
 #ifndef JOBS_H
 #define JOBS_H
 
 #include <sys/types.h>
 
-typedef enum {
-    JOB_RUNNING,
-    JOB_STOPPED,
-    JOB_DONE
-} JobState;
+typedef enum { JOB_RUNNING, JOB_STOPPED, JOB_DONE } JobState;
 
 // подготавливает и освобождает таблицу заданий
 void init_jobs(int interactive);

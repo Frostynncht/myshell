@@ -1,3 +1,5 @@
+// таблица и запуск встроенных команд оболочки
+
 #include <stddef.h>
 #include <string.h>
 #include "builtin.h"
@@ -104,19 +106,10 @@ static int builtin_exit(char **arg, int previous_status, int *end_shell) {
 
 // словарь поддерживаемых встроенных комманд
 static const BuiltinCommand builtins[] = {
-    {"cd", builtin_cd},
-    {"pwd", builtin_pwd},
-    {"echo", builtin_echo},
-    {"help", builtin_help},
-    {"wait", builtin_wait},
-    {"jobs", builtin_jobs},
-    {"bg", builtin_bg},
-    {"fg", builtin_fg},
-    {"kill", builtin_kill},
-    {"disown", builtin_disown},
-    {"umask", builtin_umask},
-    {"exit", builtin_exit}
-};
+    {"cd", builtin_cd},         {"pwd", builtin_pwd},     {"echo", builtin_echo},
+    {"help", builtin_help},     {"wait", builtin_wait},   {"jobs", builtin_jobs},
+    {"bg", builtin_bg},         {"fg", builtin_fg},       {"kill", builtin_kill},
+    {"disown", builtin_disown}, {"umask", builtin_umask}, {"exit", builtin_exit}};
 
 // ищет встроенную команду в словаре по имени
 static const BuiltinCommand *find_builtin(const char *name) {

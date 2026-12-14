@@ -1,3 +1,5 @@
+// чтение входных строк и вывод приглашения
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -20,10 +22,10 @@ static char *read_input(int interactive, int *input_error, const char **text) {
         return NULL;
     }
 
-    int input_char; 
+    int input_char;
 
     // читаем по одному символу(чтобы не забирать воод след команды)
-    while(1) {
+    while (1) {
         if (text != NULL) {
             // конец текста переданного через -c
             if (**text == '\0') {
@@ -127,7 +129,7 @@ static char *read_interactive(int *input_error) {
     }
 
     line[0] = '\0';
-    
+
     // читаем по одной строке, склеиваем пока команда не закончится
     while (1) {
         EditStatus status;
@@ -181,7 +183,7 @@ static char *read_interactive(int *input_error) {
         free(part);
 
         LineState state = get_line_state(line);
-        
+
         if (state == LINE_READY) {
             return line;
         }
@@ -233,7 +235,7 @@ int print_prompt(void) {
         return 0;
     }
 
-    // выводим текущую директорию и знак 
+    // выводим текущую директорию и знак
     if (fprintf(stderr, "%s$ ", dir) < 0 || fflush(stderr) == EOF) {
         perror("mysh: prompt");
         free(dir);

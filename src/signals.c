@@ -1,7 +1,9 @@
+// настройка сигналов оболочки и разбор имен сигналов
+
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
-#include"signals.h"
+#include "signals.h"
 
 // имя сигнала и его числовой код
 typedef struct {
@@ -10,33 +12,21 @@ typedef struct {
 } SignalInfo;
 
 // таблица поддерживаевых сигналов
-static const SignalInfo signals[] = {
-    {"HUP", SIGHUP},
-    {"INT", SIGINT},
-    {"QUIT", SIGQUIT},
-    {"KILL", SIGKILL},
-    {"PIPE", SIGPIPE},
-    {"ALRM", SIGALRM},
-    {"TERM", SIGTERM},
-    {"USR1", SIGUSR1},
-    {"USR2", SIGUSR2},
-    {"CONT", SIGCONT},
-    {"STOP", SIGSTOP},
-    {"TSTP", SIGTSTP}
-};
+static const SignalInfo signals[] = {{"HUP", SIGHUP},   {"INT", SIGINT},   {"QUIT", SIGQUIT},
+                                     {"KILL", SIGKILL}, {"PIPE", SIGPIPE}, {"ALRM", SIGALRM},
+                                     {"TERM", SIGTERM}, {"USR1", SIGUSR1}, {"USR2", SIGUSR2},
+                                     {"CONT", SIGCONT}, {"STOP", SIGSTOP}, {"TSTP", SIGTSTP}};
 
 // настраивает обработку сигналов в оболочке
 int set_shell_signals(int interactive) {
-    if (signal(SIGINT, SIG_IGN) == SIG_ERR ||
-        signal(SIGQUIT, SIG_IGN) == SIG_ERR) {
-        
+    if (signal(SIGINT, SIG_IGN) == SIG_ERR || signal(SIGQUIT, SIG_IGN) == SIG_ERR) {
+
         perror("mysh: signal");
         return 0;
     }
 
     if (interactive == 1) {
-        if (signal(SIGTSTP, SIG_IGN) == SIG_ERR ||
-            signal(SIGTTIN, SIG_IGN) == SIG_ERR ||
+        if (signal(SIGTSTP, SIG_IGN) == SIG_ERR || signal(SIGTTIN, SIG_IGN) == SIG_ERR ||
             signal(SIGTTOU, SIG_IGN) == SIG_ERR) {
 
             perror("mysh: signal");
@@ -49,12 +39,9 @@ int set_shell_signals(int interactive) {
 
 // возвращает базовую обработку сигналов для ребенка
 int reset_child_signal(void) {
-    if (signal(SIGINT, SIG_DFL) == SIG_ERR ||
-        signal(SIGQUIT, SIG_DFL) == SIG_ERR ||
-        signal(SIGPIPE, SIG_DFL) == SIG_ERR ||
-        signal(SIGTSTP, SIG_DFL) == SIG_ERR ||
-        signal(SIGTTIN, SIG_DFL) == SIG_ERR ||
-        signal(SIGTTOU, SIG_DFL) == SIG_ERR) {
+    if (signal(SIGINT, SIG_DFL) == SIG_ERR || signal(SIGQUIT, SIG_DFL) == SIG_ERR ||
+        signal(SIGPIPE, SIG_DFL) == SIG_ERR || signal(SIGTSTP, SIG_DFL) == SIG_ERR ||
+        signal(SIGTTIN, SIG_DFL) == SIG_ERR || signal(SIGTTOU, SIG_DFL) == SIG_ERR) {
 
         perror("mysh: signal");
         return 0;
@@ -63,7 +50,7 @@ int reset_child_signal(void) {
     return 1;
 }
 
-// переводит номер или имя сигнала в числовой код 
+// переводит номер или имя сигнала в числовой код
 int get_signal_number(const char *text, int *sig) {
     if (text == NULL || text[0] == '\0') {
         return 0;

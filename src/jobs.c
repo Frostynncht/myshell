@@ -1,3 +1,5 @@
+// таблица заданий и команды jobs, fg, bg, kill, wait, disown
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,15 +11,15 @@
 #include "signals.h"
 
 typedef struct {
-    int id; // номер задания
-    pid_t pgid; // идентификатор группы процессов
+    int id;      // номер задания
+    pid_t pgid;  // идентификатор группы процессов
     pid_t *pids; // все процессы задания
     int pid_count;
     int alive_count; // сколько процессов еще не завершилось
     int last_status; // статус последнего процесса
     JobState state;
-    int notified; // выводилось ли сообщение о новом состоянии
-    int order; // порядок актуальности
+    int notified;  // выводилось ли сообщение о новом состоянии
+    int order;     // порядок актуальности
     char *command; // текст команды для вывода в jobs и fg
 } Job;
 
@@ -63,7 +65,7 @@ static int find_free_id(void) {
         int used = 0;
         for (int i = 0; i < job_count; i++) {
             if (jobs[i].id == id) {
-                used =  1;
+                used = 1;
                 break;
             }
         }
@@ -255,7 +257,7 @@ static void find_job_marker(int *current_id, int *prev_id) {
         if (curr == -1 || jobs[i].order > jobs[curr].order) {
             prev = curr;
             curr = i;
-        // иначк проверяем подходит ли задание на второе место
+            // иначк проверяем подходит ли задание на второе место
         } else if (prev == -1 || jobs[i].order > jobs[prev].order) {
             prev = i;
         }
@@ -392,9 +394,10 @@ int run_wait(char **arg) {
 
     // без аргументов ждем завершения всех фоновых заданий(остановленные не ждем)
     if (arg[1] == NULL) {
-        while(have_running_jobs() == 1) {
+        while (have_running_jobs() == 1) {
             int status;
-            pid_t pid = waitpid(-1, &status, 0); // 0 вместо WNOHANG т.к. ждем завершения любого ребенка
+            pid_t pid =
+                waitpid(-1, &status, 0); // 0 вместо WNOHANG т.к. ждем завершения любого ребенка
 
             if (pid == -1) {
                 if (errno == EINTR) {
@@ -410,7 +413,7 @@ int run_wait(char **arg) {
 
             save_child_status(pid, status);
         }
-        
+
         return 0;
     }
 
@@ -436,11 +439,12 @@ int run_wait(char **arg) {
         }
     }
 
-    // запоминаем pgid чтобы не потерять в таблице после обновлений и собираем статусы завершивсшихся фоновых детей
+    // запоминаем pgid чтобы не потерять в таблице после обновлений и собираем статусы
+    // завершивсшихся фоновых детей
     pid_t watched_pgid = jobs[index].pgid;
 
     // ждем выбранное задание пока оно не перестанет быть JOB_RUNNING
-    while(index != -1 && jobs[index].state == JOB_RUNNING) {
+    while (index != -1 && jobs[index].state == JOB_RUNNING) {
         int status;
         pid_t pid = waitpid(-1, &status, 0);
 
@@ -500,7 +504,7 @@ int run_bg(char **arg) {
     int index = find_job_index_by_spec(arg[1]);
     if (index == -1 || jobs[index].state == JOB_DONE) {
         if (arg[1] == NULL) {
-            fprintf(stderr, "mysh: bg: no current job\n"); 
+            fprintf(stderr, "mysh: bg: no current job\n");
         } else {
             fprintf(stderr, "mysh: bg: %s: no such job\n", arg[1]);
         }
@@ -513,7 +517,7 @@ int run_bg(char **arg) {
         return 0;
     }
 
-    // - перед jobs[index].pgid отправляет SIGCONT всей группе процессов 
+    // - перед jobs[index].pgid отправляет SIGCONT всей группе процессов
     if (kill(-jobs[index].pgid, SIGCONT) == -1) {
         perror("mysh: bg");
         return 1;
@@ -523,10 +527,10 @@ int run_bg(char **arg) {
     jobs[index].notified = 0;
     jobs[index].order = next_order++;
 
-    if (printf("[%d]+ %s\n", jobs[index].id, jobs[index].command) < 0 ||
-        fflush(stdout) == EOF || ferror(stdout)) {
-            perror("mysh: bg");
-            return 1;
+    if (printf("[%d]+ %s\n", jobs[index].id, jobs[index].command) < 0 || fflush(stdout) == EOF ||
+        ferror(stdout)) {
+        perror("mysh: bg");
+        return 1;
     }
 
     return 0;
@@ -538,7 +542,7 @@ int run_fg(char **arg) {
     if (shell_pid == -1 || getpid() != shell_pid) {
         fprintf(stderr, "mysh: fg: can only run in interactive shell\n");
         return 1;
-    } 
+    }
 
     if (arg[1] != NULL && arg[2] != NULL) {
         fprintf(stderr, "mysh: fg: too many arguments\n");
@@ -559,12 +563,11 @@ int run_fg(char **arg) {
         return 1;
     }
 
-    // перед ожиданием выводим текст запускаемого задания 
-    if (printf("%s\n", jobs[index].command) < 0 ||
-        fflush(stdout) == EOF || ferror(stdout)) {
+    // перед ожиданием выводим текст запускаемого задания
+    if (printf("%s\n", jobs[index].command) < 0 || fflush(stdout) == EOF || ferror(stdout)) {
         perror("mysh: fg");
         return 1;
-    } 
+    }
 
     pid_t target_pgid = jobs[index].pgid;
 
@@ -591,7 +594,7 @@ int run_fg(char **arg) {
     int stop_sig = SIGTSTP;
 
     // ждем пока задание не завершится или остановится
-    while(index != -1 && jobs[index].state == JOB_RUNNING) {
+    while (index != -1 && jobs[index].state == JOB_RUNNING) {
         int status;
         pid_t pid = waitpid(-1, &status, WUNTRACED);
 
@@ -614,7 +617,7 @@ int run_fg(char **arg) {
         // ищем актуальную позицию задания в массиве по его pgid
         index = -1;
         for (int i = 0; i < job_count; i++) {
-            if(jobs[i].pgid == target_pgid) {
+            if (jobs[i].pgid == target_pgid) {
                 index = i;
                 break;
             }
@@ -627,7 +630,7 @@ int run_fg(char **arg) {
     }
 
     if (index == -1) {
-       return 1;
+        return 1;
     }
 
     if (jobs[index].state == JOB_STOPPED) {
@@ -666,7 +669,7 @@ int run_kill(char **arg) {
         }
         first_target = 3;
 
-    // при -СИГНАЛ: сигнал в arg[1], цели с arg[2]
+        // при -СИГНАЛ: сигнал в arg[1], цели с arg[2]
     } else if (arg[1][0] == '-' && arg[1][1] != '\0') {
         if (get_signal_number(arg[1] + 1, &sig) == 0) { // arg[1] + 1 пропускаем "-"
             fprintf(stderr, "mysh: kill: %s: invalid signal\n", arg[1]);
@@ -692,9 +695,9 @@ int run_kill(char **arg) {
             if (index == -1 || jobs[index].state == JOB_DONE) {
                 fprintf(stderr, "mysh: kill: %s: no such job\n", arg[i]);
                 status = 1;
-                
+
                 continue;
-            } 
+            }
 
             if (shell_pid != -1 && getpid() == shell_pid) {
                 // в интерактивном режиме отправляем сигнал всей группе
@@ -702,7 +705,7 @@ int run_kill(char **arg) {
                     perror("mysh: kill");
                     status = 1;
                 }
-            // в неинтерактивном отдельной группы нет, отправляем по pid процессов
+                // в неинтерактивном отдельной группы нет, отправляем по pid процессов
             } else {
                 for (int j = 0; j < jobs[index].pid_count; j++) {
                     if (kill(jobs[index].pids[j], sig) == -1) {
@@ -711,8 +714,8 @@ int run_kill(char **arg) {
                     }
                 }
             }
-            
-        // цель без % считаем pid-ом процесса
+
+            // цель без % считаем pid-ом процесса
         } else {
             int pid = 0;
 

@@ -1,3 +1,5 @@
+// точка входа, разбор аргументов запуска и главный цикл оболочки
+
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -49,14 +51,14 @@ int main(int argc, char **argv) {
     } else if (argc == 3 && strcmp(argv[1], "-c") == 0) {
         command_text = argv[2];
     } else if (argc != 1) {
-        fprintf(stderr, "mysh: usage: myshell '-c command | --dump-ast | --dump-tokens'\n");
+        fprintf(stderr, "mysh: usage: mysh '-c command | --dump-ast | --dump-tokens'\n");
         return 2;
     }
 
     // запоминаем код завершения помледней команды
     int last_status = 0;
 
-    //запоминаем вводится ли команда с терминала
+    // запоминаем вводится ли команда с терминала
     int interactive = isatty(STDIN_FILENO);
 
     // в проверочных режимах и при -c приглашение не выводим
@@ -67,7 +69,7 @@ int main(int argc, char **argv) {
     if (interactive == 1) {
         if (init_terminal() == 0) {
             return 1;
-        } 
+        }
     } else if (set_shell_signals(0) == 0) {
         return 1;
     }
@@ -85,7 +87,7 @@ int main(int argc, char **argv) {
         if (interactive == 1 && print_prompt() == 0) {
             return 1;
         }
-        
+
         int input_error;
         char *line;
 
@@ -101,7 +103,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             if (interactive == 1) {
-                while(write(STDERR_FILENO, "\n", 1) == -1) {
+                while (write(STDERR_FILENO, "\n", 1) == -1) {
                     if (errno == EINTR) {
                         continue;
                     }
@@ -146,7 +148,7 @@ int main(int argc, char **argv) {
             if (dump_ast == 1) {
                 return 0;
             }
-            
+
             continue;
         }
 
@@ -170,7 +172,7 @@ int main(int argc, char **argv) {
             free_tokens(tokens);
             return 0;
         }
-        
+
         // выполняем дерево
         int end_shell = 0;
         last_status = run_tree(tree, last_status, &end_shell, interactive);

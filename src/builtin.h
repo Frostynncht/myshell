@@ -1,3 +1,5 @@
+// таблица и запуск встроенных команд оболочки
+
 #ifndef BUILTIN_H
 #define BUILTIN_H
 

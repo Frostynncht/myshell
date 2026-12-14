@@ -1,3 +1,5 @@
+// настройка сигналов оболочки и разбор имен сигналов
+
 #ifndef SIGNALS_H
 #define SIGNALS_H
 

@@ -1,3 +1,5 @@
+// работа с файловыми дескрипторами и перенаправлениями ввода-вывода
+
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,7 +21,7 @@ int close_fd(int fd) {
 int copy_fd(int fd, int target) {
     int result = dup2(fd, target);
 
-    while(result == -1 && errno == EINTR) {
+    while (result == -1 && errno == EINTR) {
         result = dup2(fd, target);
     }
 
@@ -30,7 +32,7 @@ int copy_fd(int fd, int target) {
 int save_fd(int fd) {
     int result = dup(fd);
 
-    while(result == -1 && errno == EINTR) {
+    while (result == -1 && errno == EINTR) {
         result = dup(fd);
     }
 
@@ -68,7 +70,7 @@ int set_redirect(TokenType type, const char *file_name) {
     int fd = open(file_name, flags, 0666);
 
     // если открытие файла прервал сигнал то повторяем
-    while(fd == -1 && errno == EINTR) {
+    while (fd == -1 && errno == EINTR) {
         fd = open(file_name, flags, 0666);
     }
 

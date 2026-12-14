@@ -1,3 +1,5 @@
+// выполнение дерева команд, конвейеров, подоболочек и фоновых задач
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -110,7 +112,7 @@ static void run_simple_command(const Node *node, int previous_status, int pipe_s
             // arg + 1 пропускает "exec" и указывает на программу
             int saved_errno = exec_program(node->simple.arg + 1);
             result = 126;
-            
+
             if (saved_errno == ENOENT) {
                 result = 127;
             }
@@ -124,7 +126,7 @@ static void run_simple_command(const Node *node, int previous_status, int pipe_s
     } else {
         // при успехе программа заменяет ребенка а при ошибке получаем ее номер
         int saved_errno = exec_program(node->simple.arg);
-        
+
         result = 126;
         if (saved_errno == ENOENT) {
             result = 127;
@@ -181,7 +183,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     int command_count = 1;
     const Node *node = tree;
 
-    while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
+    while (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
         command_count++;
         node = node->op.left;
     }
@@ -204,8 +206,8 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     // заполняем правые команды с конца справа налево
     node = tree;
     int position = command_count - 1;
-    
-    while(node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
+
+    while (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL) {
         commands[position] = node->op.right;
         if (node->type == NODE_PIPE_ALL) {
             pipe_stderr[position - 1] = 1;
@@ -225,9 +227,9 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     }
 
     int prev_read = -1;
-    pid_t pgid = 0; // общая группа процессов для всего конвейера
+    pid_t pgid = 0;  // общая группа процессов для всего конвейера
     int started = 0; // сколько детей успешно создалось
-    int failed = 0; // была ли ошибка запуска или ожидания
+    int failed = 0;  // была ли ошибка запуска или ожидания
 
     // одна команда - один проход цикла
     for (int command = 0; command < command_count; command++) {
@@ -262,7 +264,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             }
             failed = 1;
             break;
-        // настраиваем ввод и вывод в ребенке
+            // настраиваем ввод и вывод в ребенке
         } else if (pid == 0) {
             // в интерактивном режиме переводим процесс в группу конвейера и даем ей терминад
             if (interactive == 1) {
@@ -279,7 +281,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             if (prev_read != -1 && copy_fd(prev_read, STDIN_FILENO) == -1) {
                 perror("mysh: dup2");
                 _exit(1);
-            }         
+            }
 
             // если есть следующая команда, то делаем вывод в новый канал
             if (have_next == 1 && copy_fd(pipefd[1], STDOUT_FILENO) == -1) {
@@ -335,7 +337,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             }
         }
 
-        // родитель закрывает новый канал для записи 
+        // родитель закрывает новый канал для записи
         if (have_next == 1) {
             if (close_fd(pipefd[1]) == 0) {
                 failed = 1;
@@ -362,7 +364,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     if (interactive == 1) {
         options = WUNTRACED;
     }
-    
+
     // ждем результатов детей которых уде запустили
     for (int i = 0; i < started; i++) {
         int status;
@@ -398,7 +400,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
         }
 
         int job_id = add_job(pgid, pids, started, JOB_STOPPED, job_text);
-        
+
         if (job_id != -1) {
             printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", job_text);
             fflush(stdout);
@@ -439,6 +441,11 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
 int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
     // по умолчанию после команды продолжаем работу оболочки
     *end_shell = 0;
+
+    // без перенаправлений не трогаем дескрипторы
+    if (node->redirects == NULL) {
+        return run_builtin(node->simple.arg, previous_status, end_shell);
+    }
 
     if (fflush(stdout) == EOF) {
         perror("mysh: fflush");
@@ -496,18 +503,17 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
 
     if (copy_fd(saved_error, STDERR_FILENO) == -1) {
         perror("mysh: dup2");
-        result  = 1;
+        result = 1;
     }
 
     // сбрасываем возможный флаг ошибки после возврата stdout
     clearerr(stdout);
 
     // закрываем дополнительные дескрипторы после восстановления
-    if (close_fd(saved_input) == 0 || close_fd(saved_output) == 0 ||
-        close_fd(saved_error) == 0) {
+    if (close_fd(saved_input) == 0 || close_fd(saved_output) == 0 || close_fd(saved_error) == 0) {
         result = 1;
     }
-    
+
     return result;
 }
 
@@ -518,7 +524,7 @@ static int wait_child_status(pid_t pid, int interactive, const Node *node) {
         // WUNTRACED ловит остановку по ctrl+z
         options = WUNTRACED;
     }
-    
+
     int status;
     pid_t result = waitpid(pid, &status, options);
 
@@ -561,7 +567,7 @@ static int wait_child_status(pid_t pid, int interactive, const Node *node) {
 
         return 128 + WSTOPSIG(status);
     }
-    
+
     return 1;
 }
 
@@ -639,7 +645,7 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
             perror("mysh: tcsetpgrp");
         }
     }
-     
+
     return wait_child_status(pid, interactive, node);
 }
 
@@ -663,7 +669,7 @@ static int run_background_node(const Node *node, int previous_result, int intera
 
         int end_shell = 0;
         int status = run_tree(node->op.left, previous_result, &end_shell, 0);
-        
+
         if (fflush(stdout) == EOF) {
             perror("mysh: fflush");
             status = 1;
@@ -740,62 +746,62 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
     if (node == NULL || *end_shell == 1) {
         return previous_result;
     }
-    
+
     switch (node->type) {
-        case NODE_SIMPLE:
-            if (strcmp(node->simple.arg[0], "exec") == 0) {
-                return run_exec_node(node, end_shell, interactive);
-            }
-
-            if (is_builtin(node->simple.arg[0]) == 1) {
-                return run_my_command_node(node, previous_result, end_shell);
-            }
-
-            return run_simple_node(node, interactive);
-
-        case NODE_SUBSHELL:
-            return run_subshell_node(node, previous_result, interactive);
-        
-        case NODE_PIPE:
-        case NODE_PIPE_ALL:
-            return run_pipe_node(node, previous_result, interactive);
-        
-        case NODE_AND:
-        case NODE_OR:
-        case NODE_SEQUENCE: {
-            // сначал левую часть выполняем
-            int status = run_tree(node->op.left, previous_result, end_shell, interactive);
-            
-            // после exit остальные команды не запускаем
-            if (*end_shell == 1) {
-                return status;
-            }
-
-            // для && правая часть только после успеха
-            if (node->type == NODE_AND && status != 0) {
-                return status;
-            }
-            
-            // для || правая часть только после ошибки
-            if (node->type == NODE_OR && status == 0) {
-                return status;
-            }
-
-            // для ; правая часть независимо от левой
-            return run_tree(node->op.right, status, end_shell, interactive);
+    case NODE_SIMPLE:
+        if (strcmp(node->simple.arg[0], "exec") == 0) {
+            return run_exec_node(node, end_shell, interactive);
         }
 
-        case NODE_BACKGROUND: {
-            int status = run_background_node(node, previous_result, interactive);
-            if (node->op.right != NULL) {
-                return run_tree(node->op.right, status, end_shell, interactive);
-            }
-            
+        if (is_builtin(node->simple.arg[0]) == 1) {
+            return run_my_command_node(node, previous_result, end_shell);
+        }
+
+        return run_simple_node(node, interactive);
+
+    case NODE_SUBSHELL:
+        return run_subshell_node(node, previous_result, interactive);
+
+    case NODE_PIPE:
+    case NODE_PIPE_ALL:
+        return run_pipe_node(node, previous_result, interactive);
+
+    case NODE_AND:
+    case NODE_OR:
+    case NODE_SEQUENCE: {
+        // сначал левую часть выполняем
+        int status = run_tree(node->op.left, previous_result, end_shell, interactive);
+
+        // после exit остальные команды не запускаем
+        if (*end_shell == 1) {
             return status;
         }
 
-        default:
-            fprintf(stderr, "mysh: not ready\n");
-            return 2;
+        // для && правая часть только после успеха
+        if (node->type == NODE_AND && status != 0) {
+            return status;
+        }
+
+        // для || правая часть только после ошибки
+        if (node->type == NODE_OR && status == 0) {
+            return status;
+        }
+
+        // для ; правая часть независимо от левой
+        return run_tree(node->op.right, status, end_shell, interactive);
+    }
+
+    case NODE_BACKGROUND: {
+        int status = run_background_node(node, previous_result, interactive);
+        if (node->op.right != NULL) {
+            return run_tree(node->op.right, status, end_shell, interactive);
+        }
+
+        return status;
+    }
+
+    default:
+        fprintf(stderr, "mysh: not ready\n");
+        return 2;
     }
 }

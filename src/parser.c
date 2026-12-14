@@ -1,3 +1,5 @@
+// синтаксический разбор потока лексем рекурсивным спуском
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,7 +20,7 @@ static const Token *cur_token(const Parser *parser) {
 // проверяет тип токена с ожидаемым типом
 static int check_type(const Parser *parser, TokenType type) {
     const Token *token = cur_token(parser);
-    
+
     if (token->type == type) {
         return 1;
     }
@@ -49,18 +51,14 @@ static int match_type(Parser *parser, TokenType type) {
 
 // пропускает подряд идущие \n
 static void skip_newlines(Parser *parser) {
-    while(match_type(parser, TOKEN_NEWLINE)) {
+    while (match_type(parser, TOKEN_NEWLINE)) {
     }
 }
 
 // проверяет является ли перенаправлением
 static int is_redirect(TokenType type) {
-    if (type == TOKEN_OUTPUT || 
-        type == TOKEN_INPUT || 
-        type == TOKEN_APPEND || 
-        type == TOKEN_APPEND_ALL || 
-        type == TOKEN_OUTPUT_ALL || 
-        type == TOKEN_RDWR) {
+    if (type == TOKEN_OUTPUT || type == TOKEN_INPUT || type == TOKEN_APPEND ||
+        type == TOKEN_APPEND_ALL || type == TOKEN_OUTPUT_ALL || type == TOKEN_RDWR) {
         return 1;
     }
 
@@ -131,7 +129,7 @@ static void add_arg(Node *node, const char *text) {
         exit(1);
     }
 
-    // добавляем место для аргумента и для NULL в конце 
+    // добавляем место для аргумента и для NULL в конце
     char **new_arg = realloc(node->simple.arg, (node->simple.arg_count + 2) * sizeof(char *));
 
     if (new_arg == NULL) {
@@ -182,19 +180,19 @@ static Node *parse_simple(Parser *parser) {
 
     if (have_word == 0) {
         if (parser->position > 0 && parser->tokens[parser->position - 1].type != TOKEN_WORD) {
-            fprintf(stderr, "mysh: expected command after %s\n", parser->tokens[parser->position - 1].text);
+            fprintf(stderr, "mysh: expected command after %s\n",
+                    parser->tokens[parser->position - 1].text);
         } else if (cur_token(parser)->type != TOKEN_END) {
             fprintf(stderr, "mysh: unexpected token '%s'\n", cur_token(parser)->text);
         } else {
             fprintf(stderr, "mysh: expected command\n");
         }
-        
+
         free_tree(node);
         return NULL;
     }
 
     return node;
-
 }
 
 // разбирает команды с ()
@@ -249,7 +247,7 @@ static Node *parse_pipe(Parser *parser) {
     while (check_type(parser, TOKEN_PIPE) || check_type(parser, TOKEN_PIPE_ALL)) {
         TokenType operation = advance(parser)->type;
         skip_newlines(parser);
-        
+
         Node *right = parse_command(parser);
 
         if (right == NULL) {
@@ -266,7 +264,7 @@ static Node *parse_pipe(Parser *parser) {
 
         pipe_node->op.left = left;
         pipe_node->op.right = right;
-    
+
         // теперь слева все дерево вершиной которого новый пайп
         left = pipe_node;
     }
@@ -277,7 +275,7 @@ static Node *parse_pipe(Parser *parser) {
 // разбирает команды с && и ||
 static Node *parse_and_or(Parser *parser) {
     Node *left = parse_pipe(parser);
-    
+
     if (left == NULL) {
         return NULL;
     }
@@ -335,8 +333,7 @@ static Node *parse_list(Parser *parser) {
     Node *right = NULL;
 
     // например если (echo hello ;)
-    if (check_type(parser, TOKEN_END) == 0 && 
-    check_type(parser, TOKEN_RPAREN) == 0) {
+    if (check_type(parser, TOKEN_END) == 0 && check_type(parser, TOKEN_RPAREN) == 0) {
         right = parse_list(parser);
 
         if (right == NULL) {
