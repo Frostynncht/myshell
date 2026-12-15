@@ -132,7 +132,7 @@ int run_help(void) {
     printf("echo [-n] [args] - print arguments\n");
     printf("help - show this help\n");
     printf("exit [code] - close the shell\n");
-    printf("exec [cmd [args]] - replace shell with commnad\n");
+    printf("exec [cmd [args]] - replace shell with command\n");
     printf("umask [mask] - show or set file permission mask\n");
     printf("jobs - list active jobs\n");
     printf("fg [%%n] - move job to foreground\n");

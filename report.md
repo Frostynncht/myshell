@@ -68,7 +68,7 @@ make clean      # очистка артефактов сборки
 ```sh
 ./mysh
 ./mysh -c 'ls -la | wc -l'
-./mysh --dump-ast -c 'echo a && (pwd; ls)'
+./mysh echo 'echo a && (pwd; ls)' | ./mysh --dump-ast
 ```
 
 ## 7. Известные ограничения и дефекты
