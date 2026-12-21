@@ -28,6 +28,7 @@ typedef enum {
 typedef struct {
     TokenType type;
     char *text;
+    int quoted; // 1 если в слове были кавычки или '\'
 } Token;
 
 // состояние строки перед чтением продолжения

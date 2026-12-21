@@ -17,4 +17,6 @@ int get_exit_code(char **arg, int last_status, int *exit_status);
 
 int run_umask(char **arg);
 
+int run_ulimit(char **arg);
+
 #endif

@@ -221,6 +221,7 @@ Token *split_line(const char *line) {
             // обработка кавычек
             size_t word_len = 0;
             char quote = '\0';
+            int have_quoted = 0;
 
             while (*ptr != '\0') {
                 // обработка \ внутри кавычек и вне их
@@ -236,6 +237,9 @@ Token *split_line(const char *line) {
 
                     // если мы не в кавычках или после \ стоит " или \, то печатаем их
                     if (quote == '\0' || ptr[1] == '"' || ptr[1] == '\\') {
+                        // слово содержит экранированный символ
+                        have_quoted = 1;
+
                         // пропускаем \ и записываем следующий символ в word
                         ptr++;
                         word[word_len] = *ptr;
@@ -253,6 +257,7 @@ Token *split_line(const char *line) {
 
                     // запоминаем кавычку и продолжаем
                     if (*ptr == '\'' || *ptr == '"') {
+                        have_quoted = 1;
                         quote = *ptr;
                         ptr++;
                         continue;
@@ -283,6 +288,7 @@ Token *split_line(const char *line) {
 
             word[word_len] = '\0';
             tokens[position].text = word;
+            tokens[position].quoted = have_quoted;
         } else {
             // операторы копируем в текст токена
             tokens[position].text = strndup(start, len);
@@ -290,6 +296,7 @@ Token *split_line(const char *line) {
                 perror("mysh: strndup");
                 exit(1);
             }
+            tokens[position].quoted = 0;
             ptr += len;
         }
 
@@ -299,6 +306,7 @@ Token *split_line(const char *line) {
 
     tokens[position].type = TOKEN_END;
     tokens[position].text = NULL;
+    tokens[position].quoted = 0;
     return tokens;
 }
 

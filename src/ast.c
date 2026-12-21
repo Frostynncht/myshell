@@ -52,6 +52,9 @@ static const char *node_type_name(NodeType type) {
 
     case NODE_BACKGROUND:
         return "BACKGROUND";
+
+    case NODE_TIME:
+        return "TIME";
     }
 
     return "UNKNOWN";
@@ -227,6 +230,11 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
     } else if (node->type == NODE_BACKGROUND) {
         if (write_node_text(node->op.left, line, len, cap) == 0 ||
             add_text(line, len, cap, " &") == 0) {
+            return 0;
+        }
+    } else if (node->type == NODE_TIME) {
+        if (add_text(line, len, cap, "time ") == 0 ||
+            write_node_text(node->op.left, line, len, cap) == 0) {
             return 0;
         }
     }

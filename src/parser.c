@@ -235,8 +235,25 @@ static Node *parse_command(Parser *parser) {
     return parse_simple(parser);
 }
 
+// проверяет является ли текущий токен зарезервированным словом без кавычек
+static int check_keyword(const Parser *parser, const char *word) {
+    const Token *token = cur_token(parser);
+
+    if (token->type == TOKEN_WORD && token->quoted == 0 && strcmp(token->text, word) == 0) {
+        return 1;
+    }
+
+    return 0;
+}
+
 // разбирает команды с оператором |
 static Node *parse_pipe(Parser *parser) {
+    int timed = 0;
+    if (check_keyword(parser, "time")) {
+        advance(parser);
+        timed = 1;
+    }
+
     Node *left = parse_command(parser);
 
     if (left == NULL) {
@@ -267,6 +284,13 @@ static Node *parse_pipe(Parser *parser) {
 
         // теперь слева все дерево вершиной которого новый пайп
         left = pipe_node;
+    }
+
+    // если было time делаем узел time для конвейера
+    if (timed == 1) {
+        Node *time_node = create_node(NODE_TIME);
+        time_node->op.left = left;
+        return time_node;
     }
 
     return left;

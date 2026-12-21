@@ -6,6 +6,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
+#include <time.h>
 #include <errno.h>
 #include "runner.h"
 #include "builtin.h"
@@ -741,6 +743,86 @@ static int run_exec_node(const Node *node, int *end_shell, int interactive) {
     return result;
 }
 
+// считает разницу реального времени в секундах
+static double get_real_time(struct timespec start, struct timespec end) {
+    double sec = (double)(end.tv_sec - start.tv_sec);
+    double nsec = (double)(end.tv_nsec - start.tv_nsec) / 1000000000.0;
+    double total = sec + nsec;
+
+    if (total < 0.0) {
+        return 0.0;
+    }
+
+    return total;
+}
+
+// считает разницу времени процессора в секундах
+static double get_cpu_time(struct timeval start, struct timeval end) {
+    double sec = (double)(end.tv_sec - start.tv_sec);
+    double usec = (double)(end.tv_usec - start.tv_usec) / 1000000.0;
+    double total = sec + usec;
+
+    if (total < 0.0) {
+        return 0.0;
+    }
+
+    return total;
+}
+
+// выводит одну строку времени в формате баша
+static void print_time(const char *name, double total) {
+    int min = (int)(total / 60.0);
+    double sec = total - min * 60.0;
+
+    fprintf(stderr, "%s\t%dm%.3fs\n", name, min, sec);
+}
+
+// выполняте команду с time и печатает время работы
+static int run_time_node(const Node *node, int previous_result, int *end_shell, int interactive) {
+    // забираем старых фоновых детей(чтобы их время не попало в наш замер)
+    update_jobs();
+
+    struct timespec real_start;
+    struct timespec real_end;
+    struct rusage self_start;
+    struct rusage self_end;
+    struct rusage child_start;
+    struct rusage child_end;
+
+    // берем время до запуска команды
+    if (clock_gettime(CLOCK_MONOTONIC, &real_start) == -1 ||
+        getrusage(RUSAGE_SELF, &self_start) == -1 ||
+        getrusage(RUSAGE_CHILDREN, &child_start) == -1) {
+        perror("mysh: time");
+
+        return run_tree(node->op.left, previous_result, end_shell, interactive);
+    }
+
+    // выполняем команду и запоминаем код
+    int status = run_tree(node->op.left, previous_result, end_shell, interactive);
+
+    // берем время после команды
+    if (clock_gettime(CLOCK_MONOTONIC, &real_end) == -1 ||
+        getrusage(RUSAGE_SELF, &self_end) == -1 || getrusage(RUSAGE_CHILDREN, &child_end) == -1) {
+        perror("mysh: time");
+        return status;
+    }
+
+    double real = get_real_time(real_start, real_end);
+    double user = get_cpu_time(child_start.ru_utime, child_end.ru_utime) +
+                  get_cpu_time(self_start.ru_utime, self_end.ru_utime);
+    double sys = get_cpu_time(child_start.ru_stime, child_end.ru_stime) +
+                 get_cpu_time(self_start.ru_stime, self_end.ru_stime);
+
+    fprintf(stderr, "\n");
+    print_time("real", real);
+    print_time("user", user);
+    print_time("sys", sys);
+    fflush(stderr);
+
+    return status;
+}
+
 // выполняет узел дерева и возвращает код последней команды
 int run_tree(const Node *node, int previous_result, int *end_shell, int interactive) {
     if (node == NULL || *end_shell == 1) {
@@ -799,6 +881,9 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
 
         return status;
     }
+
+    case NODE_TIME:
+        return run_time_node(node, previous_result, end_shell, interactive);
 
     default:
         fprintf(stderr, "mysh: not ready\n");

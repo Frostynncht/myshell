@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
+#include <limits.h>
 #include "commands.h"
 
 // выводит текущий каталог, аргументы не поддерживаются
@@ -248,5 +250,114 @@ int run_umask(char **arg) {
 
     // применяем новую маску
     umask((mode_t)mask);
+    return 0;
+}
+
+// выводит или устанавливает лимит ресурсов: ulimit -n/-t/-v значение
+int run_ulimit(char **arg) {
+    if (arg[1] == NULL) {
+        fprintf(stderr, "mysh: ulimit: expected -n/-t/-v\n");
+        return 1;
+    }
+
+    int resource = 0;
+    unsigned long long scale = 1; // равен 1(1 сек или 1 файл) для -n/-t и равен 1024(1 кб) для -v
+
+    if (strcmp(arg[1], "-n") == 0) {
+        resource = RLIMIT_NOFILE;
+    } else if (strcmp(arg[1], "-t") == 0) {
+        resource = RLIMIT_CPU;
+    } else if (strcmp(arg[1], "-v") == 0) {
+        resource = RLIMIT_AS;
+        scale = 1024; // 1 кб
+    } else {
+        fprintf(stderr, "mysh: ulimit: %s: invalid option\n", arg[1]);
+        return 1;
+    }
+
+    if (arg[2] != NULL && arg[3] != NULL) {
+        fprintf(stderr, "mysh: ulimit: too many arguments\n");
+        return 1;
+    }
+
+    struct rlimit limit;
+    // без значения выводим текущее "soft" ограничение
+    if (arg[2] == NULL) {
+        // берем у ядра текущие значения soft и  hard лимитов
+        if (getrlimit(resource, &limit) == -1) {
+            perror("mysh: ulimit");
+            return 1;
+        }
+
+        if (limit.rlim_cur == RLIM_INFINITY) {
+            if (printf("unlimited\n") < 0) {
+                perror("mysh: ulimit");
+                return 1;
+            }
+        } else { // если лимит конечный печатаем его значение
+            unsigned long long value = (unsigned long long)limit.rlim_cur / scale;
+            if (printf("%llu\n", value) < 0) {
+                perror("mysh: ulimit");
+                return 1;
+            }
+        }
+
+        if (fflush(stdout) == EOF || ferror(stdout)) {
+            perror("mysh: ulimit");
+            return 1;
+        }
+
+        return 0;
+    }
+
+    if (strcmp(arg[2], "unlimited") == 0) {
+        limit.rlim_cur = RLIM_INFINITY;
+        limit.rlim_max = RLIM_INFINITY;
+    } else {
+        const char *text = arg[2];
+        if (text[0] == '\0') {
+            fprintf(stderr, "mysh: ulimit: invalid limit\n");
+            return 1;
+        }
+
+        // переводим строку цифр в число
+        unsigned long long value = 0;
+        for (int i = 0; text[i] != '\0'; i++) {
+            if (text[i] < '0' || text[i] > '9') {
+                fprintf(stderr, "mysh: ulimit: %s: invalid number\n", text);
+                return 1;
+            }
+
+            unsigned long long digit = (unsigned long long)(text[i] - '0');
+            if (value > (ULLONG_MAX - digit) / 10) {
+                fprintf(stderr, "mysh: ulimit: %s: number too large\n", text);
+                return 1;
+            }
+
+            value = value * 10 + digit;
+        }
+
+        if (value > (unsigned long long)RLIM_INFINITY / scale) {
+            fprintf(stderr, "mysh: ulimit: %s: limit out of range\n", text);
+            return 1;
+        }
+
+        // переводим число в единицы ядра(для в -v байты) и проверяем если совпало с unlimited
+        rlim_t new_limit = (rlim_t)(value * scale);
+        if (new_limit == RLIM_INFINITY) {
+            fprintf(stderr, "mysh: ulimit: %s: limit out of range\n", text);
+            return 1;
+        }
+
+        limit.rlim_cur = new_limit;
+        limit.rlim_max = new_limit;
+    }
+
+    // применяем новые ограничение в ядре(на оболочу и детей)
+    if (setrlimit(resource, &limit) == -1) {
+        perror("mysh: ulimit");
+        return 1;
+    }
+
     return 0;
 }
