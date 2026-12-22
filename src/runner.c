@@ -271,8 +271,16 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             // в интерактивном режиме переводим процесс в группу конвейера и даем ей терминад
             if (interactive == 1) {
                 if (setpgid(0, pgid) == -1) {
-                    perror("mysh: setpgid");
-                    _exit(1);
+                    // если первый процесс уже закончилсмя то создаем свою группу
+                    if (pgid != 0 && errno == EPERM) {
+                        if (setpgid(0, 0) == -1) {
+                            perror("mysh: setpgid");
+                            _exit(1);
+                        }
+                    } else {
+                        perror("mysh: setpgid");
+                        _exit(1);
+                    }
                 }
 
                 if (command == 0 && tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
@@ -362,6 +370,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     int last_status = 0; // результат последней команды
     int stopped = 0;
     int stop_sig = 0;
+    int alive_count = 0; // сколько процессов конвейера еще остановились и еще живы
     int options = 0;
     if (interactive == 1) {
         options = WUNTRACED;
@@ -385,6 +394,9 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
         } else if (WIFSTOPPED(status)) {
             stopped = 1;
             stop_sig = WSTOPSIG(status);
+            // оставляем в массиве только остановленные процессы
+            pids[alive_count] = pids[i];
+            alive_count++;
         } else if (i == started - 1) { // сохраняем статус последней команды
             last_status = status;
         }
@@ -401,7 +413,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             job_text = cmd;
         }
 
-        int job_id = add_job(pgid, pids, started, JOB_STOPPED, job_text);
+        int job_id = add_job(pgid, pids, alive_count, JOB_STOPPED, job_text);
 
         if (job_id != -1) {
             printf("\n[%d]+  %-24s%s\n", job_id, "Stopped", job_text);
@@ -666,6 +678,11 @@ static int run_background_node(const Node *node, int previous_result, int intera
         // в интерактивном режиме отделяем фоновый процесс от группы терминала
         if (interactive == 1 && setpgid(0, 0) == -1) {
             perror("mysh: setpgid");
+            _exit(1);
+        }
+
+        // возвращаем обычные сигналы
+        if (reset_child_signal() == 0) {
             _exit(1);
         }
 

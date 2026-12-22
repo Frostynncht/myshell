@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <signal.h>
 #include <unistd.h>
+#include <limits.h>
 #include "jobs.h"
 #include "signals.h"
 
@@ -126,7 +127,7 @@ int add_job(pid_t pgid, const pid_t *pids, int pid_count, JobState state, const 
     job->alive_count = pid_count;
     job->last_status = 0;
     job->state = state;
-    job->notified = 0;
+    job->notified = 1; // начальное состояние уже вывели при запуске или остановке
     job->order = next_order++;
     job->command = cmd_copy;
 
@@ -243,6 +244,13 @@ void print_job_notifications(void) {
             continue;
         }
 
+        // выводим сообщение если задание остановилось в фоне
+        if (jobs[i].state == JOB_STOPPED && jobs[i].notified == 0) {
+            printf("[%d]+ %-24s%s\n", jobs[i].id, "Stopped", jobs[i].command);
+            fflush(stdout);
+            jobs[i].notified = 1;
+        }
+
         i++;
     }
 }
@@ -319,7 +327,13 @@ static int read_positive_int(const char *text, int *value) {
         if (text[i] < '0' || text[i] > '9') {
             return 0;
         }
-        result = result * 10 + (text[i] - '0');
+
+        int digit = text[i] - '0';
+        if (result > (INT_MAX - digit) / 10) {
+            return 0;
+        }
+
+        result = result * 10 + digit;
     }
 
     if (result <= 0) {
@@ -636,6 +650,7 @@ int run_fg(char **arg) {
     if (jobs[index].state == JOB_STOPPED) {
         printf("\n[%d]+  %-24s%s\n", jobs[index].id, "Stopped", jobs[index].command);
         fflush(stdout);
+        jobs[index].notified = 1;
         return 128 + stop_sig;
     }
 

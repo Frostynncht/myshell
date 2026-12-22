@@ -85,6 +85,7 @@ int main(int argc, char **argv) {
 
         // если не удалось вывести приглашение - завершаем
         if (interactive == 1 && print_prompt() == 0) {
+            free_jobs();
             return 1;
         }
 
@@ -100,6 +101,7 @@ int main(int argc, char **argv) {
         // после Ctrl+D в терминале переходим на новую строку
         if (line == NULL) {
             if (input_error == 1) {
+                free_jobs();
                 return 1;
             }
             if (interactive == 1) {
@@ -109,6 +111,7 @@ int main(int argc, char **argv) {
                     }
 
                     perror("mysh: write");
+                    free_jobs();
                     return 1;
                 }
             }
@@ -123,6 +126,7 @@ int main(int argc, char **argv) {
             last_status = 2;
 
             if (interactive == 0) {
+                free_jobs();
                 return last_status;
             }
 
@@ -159,6 +163,7 @@ int main(int argc, char **argv) {
             free_tokens(tokens);
 
             if (interactive == 0) {
+                free_jobs();
                 return last_status;
             }
 
