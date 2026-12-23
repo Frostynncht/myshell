@@ -19,4 +19,6 @@ int run_umask(char **arg);
 
 int run_ulimit(char **arg);
 
+int run_test(char **arg);
+
 #endif

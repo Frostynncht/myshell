@@ -330,6 +330,8 @@ static int is_line_complete(const char *line) {
     }
 
     int open_paren = 0;
+    int open_group = 0;
+    int cmd_pos = 1; // 1 если сейчас начало команды
     TokenType last_type = TOKEN_END;
 
     for (size_t i = 0; tokens[i].type != TOKEN_END; i++) {
@@ -337,12 +339,37 @@ static int is_line_complete(const char *line) {
 
         if (type == TOKEN_LPAREN) {
             open_paren++;
+            cmd_pos = 1;
         } else if (type == TOKEN_RPAREN) {
             if (open_paren == 0) { // лишняя закрывающая скобка
                 free_tokens(tokens);
                 return 1;
             }
             open_paren--;
+            cmd_pos = 0;
+            // после оператора идет новая команда
+        } else if (type == TOKEN_PIPE || type == TOKEN_PIPE_ALL || type == TOKEN_AND ||
+                   type == TOKEN_OR || type == TOKEN_SEMICOLON || type == TOKEN_AMPERSAND ||
+                   type == TOKEN_NEWLINE) {
+            cmd_pos = 1;
+        } else if (cmd_pos == 1 && type == TOKEN_WORD && tokens[i].quoted == 0 &&
+                   strcmp(tokens[i].text, "{") == 0) {
+            open_group++;
+        } else if (cmd_pos == 1 && type == TOKEN_WORD && tokens[i].quoted == 0 &&
+                   strcmp(tokens[i].text, "}") == 0) {
+            if (open_group == 0) { // лишняя закрывающая }
+                free_tokens(tokens);
+                return 1;
+            }
+
+            open_group--;
+            cmd_pos = 0;
+        } else if (cmd_pos == 1 && type == TOKEN_WORD && tokens[i].quoted == 0 &&
+                   (strcmp(tokens[i].text, "time") == 0 || strcmp(tokens[i].text, "!") == 0)) {
+            // после time и ! все еще начало команды
+            cmd_pos = 1;
+        } else {
+            cmd_pos = 0;
         }
 
         if (type != TOKEN_NEWLINE) {
@@ -353,7 +380,7 @@ static int is_line_complete(const char *line) {
     free_tokens(tokens);
 
     // если осталась незакрытая скобка
-    if (open_paren > 0) {
+    if (open_paren > 0 || open_group > 0) {
         return 0;
     }
 

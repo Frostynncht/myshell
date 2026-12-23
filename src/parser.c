@@ -11,6 +11,7 @@ typedef struct {
 } Parser;
 
 static Node *parse_list(Parser *parser);
+static int check_keyword(const Parser *parser, const char *word);
 
 // возвращает текущий токен
 static const Token *cur_token(const Parser *parser) {
@@ -226,10 +227,53 @@ static Node *parse_subshell(Parser *parser) {
     return node;
 }
 
-// выбярает простую команду или команду в скобках
+// разбирает группу команд { список; }
+static Node *parse_group(Parser *parser) {
+    // пропускаем { и возможные \n после
+    advance(parser);
+    skip_newlines(parser);
+
+    Node *body = parse_list(parser);
+    if (body == NULL) {
+        return NULL;
+    }
+
+    if (check_keyword(parser, "}") == 0) {
+        fprintf(stderr, "mysh: unclosed {\n");
+        free_tree(body);
+        return NULL;
+    }
+
+    // пропускаем }
+    advance(parser);
+
+    Node *node = create_node(NODE_GROUP);
+    node->op.left = body;
+
+    // после } перенаправления действуют на всю группу
+    while (is_redirect(cur_token(parser)->type)) {
+        if (parse_redirect(parser, node) == 0) {
+            free_tree(node);
+            return NULL;
+        }
+    }
+
+    return node;
+}
+// выбярает простую команду или команду в () или группу {}
 static Node *parse_command(Parser *parser) {
     if (check_type(parser, TOKEN_LPAREN)) {
         return parse_subshell(parser);
+    }
+
+    if (check_keyword(parser, "{")) {
+        return parse_group(parser);
+    }
+
+    // лишняя } без {
+    if (check_keyword(parser, "}")) {
+        fprintf(stderr, "mysh: unexpected token '}'\n");
+        return NULL;
     }
 
     return parse_simple(parser);
@@ -248,10 +292,16 @@ static int check_keyword(const Parser *parser, const char *word) {
 
 // разбирает команды с оператором |
 static Node *parse_pipe(Parser *parser) {
-    int timed = 0;
+    int have_time = 0;
     if (check_keyword(parser, "time")) {
         advance(parser);
-        timed = 1;
+        have_time = 1;
+    }
+
+    int have_not = 0;
+    if (check_keyword(parser, "!")) {
+        advance(parser);
+        have_not = 1;
     }
 
     Node *left = parse_command(parser);
@@ -286,8 +336,15 @@ static Node *parse_pipe(Parser *parser) {
         left = pipe_node;
     }
 
+    // если было ! делаем узел NOT для конвейера
+    if (have_not == 1) {
+        Node *not_node = create_node(NODE_NOT);
+        not_node->op.left = left;
+        left = not_node;
+    }
+
     // если было time делаем узел time для конвейера
-    if (timed == 1) {
+    if (have_time == 1) {
         Node *time_node = create_node(NODE_TIME);
         time_node->op.left = left;
         return time_node;
@@ -356,8 +413,9 @@ static Node *parse_list(Parser *parser) {
     // допускается если есть только левая часть(a ; или b &)
     Node *right = NULL;
 
-    // например если (echo hello ;)
-    if (check_type(parser, TOKEN_END) == 0 && check_type(parser, TOKEN_RPAREN) == 0) {
+    // например если (echo hello ;) или { echo hello; }
+    if (check_type(parser, TOKEN_END) == 0 && check_type(parser, TOKEN_RPAREN) == 0 &&
+        check_keyword(parser, "}") == 0) {
         right = parse_list(parser);
 
         if (right == NULL) {

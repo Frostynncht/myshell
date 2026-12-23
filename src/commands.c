@@ -361,3 +361,237 @@ int run_ulimit(char **arg) {
 
     return 0;
 }
+
+// проверяет флаг tеst (строки -z/-n файлы -e/-f/-d/-r/-w/-x)
+static int test_flag(const char *op, const char *arg) {
+    // пустая ли строкаа
+    if (strcmp(op, "-z") == 0) {
+        if (arg[0] == '\0') {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // непустая ли строка
+    if (strcmp(op, "-n") == 0) {
+        if (arg[0] != '\0') {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    struct stat info;
+    // существует ли файл или папка
+    if (strcmp(op, "-e") == 0) {
+        if (stat(arg, &info) == 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // обычный ли файл
+    if (strcmp(op, "-f") == 0) {
+        if (stat(arg, &info) == 0 && S_ISREG(info.st_mode)) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // папка ли
+    if (strcmp(op, "-d") == 0) {
+        if (stat(arg, &info) == 0 && S_ISDIR(info.st_mode)) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // модно ли читать
+    if (strcmp(op, "-r") == 0) {
+        if (access(arg, R_OK) == 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // можно ли писать
+    if (strcmp(op, "-w") == 0) {
+        if (access(arg, W_OK) == 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // можно ли запускать
+    if (strcmp(op, "-x") == 0) {
+        if (access(arg, X_OK) == 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    fprintf(stderr, "mysh: test: %s: unknown operator\n", op);
+    return 2;
+}
+
+// проверяет оператор сравнения
+static int is_compare_op(const char *op) {
+    if (strcmp(op, "=") == 0 || strcmp(op, "!=") == 0 || strcmp(op, "-eq") == 0 ||
+        strcmp(op, "-ne") == 0 || strcmp(op, "-lt") == 0 || strcmp(op, "-le") == 0 ||
+        strcmp(op, "-gt") == 0 || strcmp(op, "-ge") == 0) {
+        return 1;
+    }
+
+    return 0;
+}
+
+// переводит строку в целое число
+static int read_test_num(const char *text, long long *num) {
+    if (text[0] == '\0') {
+        return 0;
+    }
+
+    errno = 0;
+    char *end = NULL;
+    long long value = strtoll(text, &end, 10); // переводит строку в число (10 - десятичная система)
+
+    // проверяем переполнения, и что вся строка была числом
+    if (errno == ERANGE || end == text || *end != '\0') {
+        return 0;
+    }
+
+    *num = value;
+    return 1;
+}
+
+// сравнивает две строки или два числа
+static int test_compare(const char *left, const char *op, const char *right) {
+    if (is_compare_op(op) == 0) {
+        fprintf(stderr, "mysh: test: %s: unknown operator\n", op);
+        return 2;
+    }
+
+    // равны ли строки
+    if (strcmp(op, "=") == 0) {
+        if (strcmp(left, right) == 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // не равны ли строки
+    if (strcmp(op, "!=") == 0) {
+        if (strcmp(left, right) != 0) {
+            return 0;
+        }
+
+        return 1;
+    }
+
+    // оба аргумента должны быть числами
+    long long a = 0;
+    long long b = 0;
+    if (read_test_num(left, &a) == 0) {
+        fprintf(stderr, "mysh: test: %s: integer expected\n", left);
+        return 2;
+    }
+
+    if (read_test_num(right, &b) == 0) {
+        fprintf(stderr, "mysh: test: %s: integer expected\n", right);
+        return 2;
+    }
+
+    // проверка на числовые операторы
+    int is_true = 0;
+    if (strcmp(op, "-eq") == 0) {
+        is_true = (a == b);
+    } else if (strcmp(op, "-ne") == 0) {
+        is_true = (a != b);
+    } else if (strcmp(op, "-lt") == 0) {
+        is_true = (a < b);
+    } else if (strcmp(op, "-le") == 0) {
+        is_true = (a <= b);
+    } else if (strcmp(op, "-gt") == 0) {
+        is_true = (a > b);
+    } else if (strcmp(op, "-ge") == 0) {
+        is_true = (a >= b);
+    }
+
+    if (is_true == 1) {
+        return 0;
+    }
+
+    return 1;
+}
+
+// выполняет test(0 - истина, 1 - ложь, 2 - ошибка)
+int run_test(char **arg) {
+    // пропускаем "test"
+    char **args = arg + 1;
+    int count = 0;
+
+    while (args[count] != NULL) {
+        count++;
+    }
+
+    // пустой test всегда возвращает 1
+    if (count == 0) {
+        return 1;
+    }
+
+    // снимаем ! в начале выражения
+    int invertion = 0;
+    while (count > 1 && strcmp(args[0], "!") == 0) {
+        // если написано "test ! = !" то это сравнение строк
+        if (count == 3 && is_compare_op(args[1]) == 1) {
+            break;
+        }
+        if (invertion == 0) {
+            invertion = 1;
+        } else {
+            invertion = 0;
+        }
+
+        args++;
+        count--;
+    }
+
+    int result = 2;
+    if (count == 1) {
+        if (args[0][0] != '\0') {
+            result = 0;
+        } else {
+            result = 1;
+        }
+    } else if (count == 2) {
+        result = test_flag(args[0], args[1]);
+    } else if (count == 3) {
+        result = test_compare(args[0], args[1], args[2]);
+    } else {
+        fprintf(stderr, "mysh: test: too many arguments\n");
+        return 2;
+    }
+
+    // код 2 не переворачиваем при !
+    if (result == 2) {
+        return 2;
+    }
+
+    if (invertion == 1) {
+        if (result == 0) {
+            return 1;
+        }
+
+        return 0;
+    }
+
+    return result;
+}

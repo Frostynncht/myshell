@@ -55,6 +55,12 @@ static const char *node_type_name(NodeType type) {
 
     case NODE_TIME:
         return "TIME";
+
+    case NODE_NOT:
+        return "NOT";
+
+    case NODE_GROUP:
+        return "GROUP";
     }
 
     return "UNKNOWN";
@@ -198,6 +204,13 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
             add_text(line, len, cap, ")") == 0) {
             return 0;
         }
+        // берем в {} все что лежит в левой ветке
+    } else if (node->type == NODE_GROUP) {
+        if (add_text(line, len, cap, "{ ") == 0 ||
+            write_node_text(node->op.left, line, len, cap) == 0 ||
+            add_text(line, len, cap, " }") == 0) {
+            return 0;
+        }
         // левая ветка потом знак оператора потом правая ветка
     } else if (node->type == NODE_PIPE || node->type == NODE_PIPE_ALL || node->type == NODE_AND ||
                node->type == NODE_OR || node->type == NODE_SEQUENCE) {
@@ -234,6 +247,11 @@ static int write_node_text(const Node *node, char **line, size_t *len, size_t *c
         }
     } else if (node->type == NODE_TIME) {
         if (add_text(line, len, cap, "time ") == 0 ||
+            write_node_text(node->op.left, line, len, cap) == 0) {
+            return 0;
+        }
+    } else if (node->type == NODE_NOT) {
+        if (add_text(line, len, cap, "! ") == 0 ||
             write_node_text(node->op.left, line, len, cap) == 0) {
             return 0;
         }

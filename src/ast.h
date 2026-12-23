@@ -16,6 +16,8 @@ typedef enum {
     NODE_SEQUENCE,   // ; (последовательное выполние)
     NODE_BACKGROUND, // & (выполнение левой части в фоне)
     NODE_TIME,       // time конвейер
+    NODE_NOT,        // ! конвейер
+    NODE_GROUP       // группа команд { список; }
 } NodeType;
 
 // перенаправление и указатель на следующее

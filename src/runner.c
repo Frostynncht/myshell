@@ -313,8 +313,8 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
                 }
             }
 
-            // выполняет одну команду
-            if (commands[command]->type == NODE_SUBSHELL) {
+            // выполняет одну команду (подоболочка и группа в конвейере идут одинаково)
+            if (commands[command]->type == NODE_SUBSHELL || commands[command]->type == NODE_GROUP) {
                 run_subshell_command(commands[command], previous_status, pipe_stderr[command]);
             } else {
                 run_simple_command(commands[command], previous_status, pipe_stderr[command]);
@@ -524,6 +524,76 @@ int run_my_command_node(const Node *node, int previous_status, int *end_shell) {
     clearerr(stdout);
 
     // закрываем дополнительные дескрипторы после восстановления
+    if (close_fd(saved_input) == 0 || close_fd(saved_output) == 0 || close_fd(saved_error) == 0) {
+        result = 1;
+    }
+
+    return result;
+}
+
+// выполняет группу команд { список; } в текущем процессе оболочки
+static int run_group_node(const Node *node, int previous_status, int *end_shell, int interactive) {
+    // без перенаправлений просто выполняем список внутри группы
+    if (node->redirects == NULL) {
+        return run_tree(node->op.left, previous_status, end_shell, interactive);
+    }
+
+    if (fflush(stdout) == EOF) {
+        perror("mysh: fflush");
+        return 1;
+    }
+
+    // сохраняем потоки, чтобы вернуть после группы
+    int saved_input = save_fd(STDIN_FILENO);
+    if (saved_input == -1) {
+        perror("mysh: dup");
+        return 1;
+    }
+
+    int saved_output = save_fd(STDOUT_FILENO);
+    if (saved_output == -1) {
+        perror("mysh: dup");
+        close_fd(saved_input);
+        return 1;
+    }
+
+    int saved_error = save_fd(STDERR_FILENO);
+    if (saved_error == -1) {
+        perror("mysh: dup");
+        close_fd(saved_input);
+        close_fd(saved_output);
+        return 1;
+    }
+
+    int result = 1;
+    if (run_redirect(node->redirects) == 1) {
+        result = run_tree(node->op.left, previous_status, end_shell, interactive);
+    }
+
+    if (fflush(stdout) == EOF) {
+        perror("mysh: fflush");
+        result = 1;
+    }
+
+    //  возвращаем потоки
+    if (copy_fd(saved_input, STDIN_FILENO) == -1) {
+        perror("mysh: dup2");
+        result = 1;
+    }
+
+    if (copy_fd(saved_output, STDOUT_FILENO) == -1) {
+        perror("mysh: dup2");
+        result = 1;
+    }
+
+    if (copy_fd(saved_error, STDERR_FILENO) == -1) {
+        perror("mysh: dup2");
+        result = 1;
+    }
+
+    clearerr(stdout);
+
+    // закрываем сохраненные копии
     if (close_fd(saved_input) == 0 || close_fd(saved_output) == 0 || close_fd(saved_error) == 0) {
         result = 1;
     }
@@ -861,6 +931,9 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
     case NODE_SUBSHELL:
         return run_subshell_node(node, previous_result, interactive);
 
+    case NODE_GROUP:
+        return run_group_node(node, previous_result, end_shell, interactive);
+
     case NODE_PIPE:
     case NODE_PIPE_ALL:
         return run_pipe_node(node, previous_result, interactive);
@@ -901,6 +974,18 @@ int run_tree(const Node *node, int previous_result, int *end_shell, int interact
 
     case NODE_TIME:
         return run_time_node(node, previous_result, end_shell, interactive);
+
+    case NODE_NOT:
+        int status = run_tree(node->op.left, previous_result, end_shell, interactive);
+        if (*end_shell == 1) {
+            return status;
+        }
+
+        if (status == 0) {
+            return 1;
+        }
+
+        return 0;
 
     default:
         fprintf(stderr, "mysh: not ready\n");
