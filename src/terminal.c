@@ -7,6 +7,9 @@
 #include <unistd.h>
 #include <errno.h>
 #include "terminal.h"
+#include <sys/stat.h>
+#include "input.h"
+#include "tab.h"
 
 typedef enum {
     KEY_ERROR = -2,
@@ -120,8 +123,131 @@ static int terminal_input(void) {
     return KEY_UNKNOWN;
 }
 
+// вставляет кусок текста в позицию курсора и обновляет экран
+static int insert_text(char **buf, size_t *len, size_t *cap, size_t *pos, const char *text,
+                       size_t text_len) {
+    if (text_len == 0) {
+        return 1;
+    }
+
+    while (*len + text_len + 1 > *cap) {
+        size_t new_cap = *cap * 2;
+        char *new_buf = realloc(*buf, new_cap);
+        if (new_buf == NULL) {
+            perror("mysh: realloc");
+            return 0;
+        }
+        *buf = new_buf;
+        *cap = new_cap;
+    }
+
+    // сдвигаем хвост вправо и вставляем текст на место курсора
+    memmove(*buf + *pos + text_len, *buf + *pos, *len - *pos);
+    memcpy(*buf + *pos, text, text_len);
+    *pos += text_len;
+    *len += text_len;
+
+    // печатаем вставленный текст и все что было справа
+    fwrite(*buf + *pos - text_len, 1, *len - *pos + text_len, stderr);
+    if (*len > *pos) {
+        fprintf(stderr, "\x1b[%zuD", *len - *pos);
+    }
+
+    return 1;
+}
+
+// заново печатает приглашение и строку ввода с курсором на нужном месте
+static void redraw_line(int new_line, const char *buf, size_t len, size_t pos) {
+    if (new_line == 0) {
+        print_prompt();
+    } else {
+        fprintf(stderr, "> ");
+    }
+
+    fwrite(buf, 1, len, stderr);
+    if (len > pos) {
+        fprintf(stderr, "\x1b[%zuD", len - pos);
+    }
+}
+
+// обрабатывает Tab: дописывает слово или печатает список вариантов
+static int run_tab(char **buf, size_t *len, size_t *cap, size_t *pos, int new_line, int *last_tab) {
+    (*buf)[*len] = '\0';
+
+    size_t word_start = 0;
+    int is_cmd = 0;
+    TabList list;
+    tab_find(*buf, *pos, &word_start, &is_cmd, &list);
+
+    if (list.count == 0) {
+        *last_tab = 0;
+        free_tab_list(&list);
+        return 1;
+    }
+
+    size_t word_len = *pos - word_start;
+
+    // если один вариант то дописываем его и ставим / (если папка) или пробел
+    if (list.count == 1) {
+        const char *match = list.found[0];
+        size_t match_len = strlen(match);
+        int ok = insert_text(buf, len, cap, pos, match + word_len, match_len - word_len);
+
+        char end_char = ' ';
+        struct stat info;
+        if (is_cmd == 0 && stat(match, &info) == 0 && S_ISDIR(info.st_mode)) {
+            end_char = '/';
+        }
+        if (ok == 1) {
+            ok = insert_text(buf, len, cap, pos, &end_char, 1);
+        }
+
+        *last_tab = 0;
+        free_tab_list(&list);
+        return ok;
+    }
+
+    // если вариантов несколько то ищем длину общего начала
+    const char *first = list.found[0];
+    const char *last = list.found[list.count - 1];
+    size_t common = 0;
+    while (first[common] != '\0' && first[common] == last[common]) {
+        common++;
+    }
+
+    if (common > word_len) {
+        if (insert_text(buf, len, cap, pos, first + word_len, common - word_len) == 0) {
+            free_tab_list(&list);
+            return 0;
+        }
+        *last_tab = 1;
+    } else if (*last_tab == 1) {
+        // если повторный Tab то выводим варианты и перерисовываем приглашение со строкой
+        fprintf(stderr, "\n");
+        for (int i = 0; i < list.count; i++) {
+            const char *name = list.found[i];
+            const char *slash = strrchr(name, '/');
+            if (slash != NULL) {
+                name = slash + 1;
+            }
+            if (i > 0) {
+                fprintf(stderr, "  ");
+            }
+            fprintf(stderr, "%s", name);
+        }
+        fprintf(stderr, "\n");
+        redraw_line(new_line, *buf, *len, *pos);
+        *last_tab = 0;
+    } else {
+        *last_tab = 1;
+    }
+
+    free_tab_list(&list);
+    return 1;
+}
+
 // читает одну строку в raw mode с поддержкой стрелок и backspace
-char *terminal_getline(EditStatus *status) {
+char *terminal_getline(int new_line, EditStatus *status) {
     *status = EDIT_ERROR;
 
     // сохраняем старые настройки и включаем raw mode
@@ -141,9 +267,13 @@ char *terminal_getline(EditStatus *status) {
     }
 
     int running = 1;
+    int last_tab = 0; // было ли нажатие Tab предыдущим
     while (running == 1) {
         // читаем 1 клавишу
         int key = terminal_input();
+        if (key != '\t') {
+            last_tab = 0;
+        }
 
         switch (key) {
         case KEY_ERROR:
@@ -181,6 +311,13 @@ char *terminal_getline(EditStatus *status) {
             fprintf(stderr, "\n");
             *status = EDIT_OK;
             running = 0;
+            break;
+
+        case '\t':
+            if (run_tab(&buf, &len, &capacity, &position, new_line, &last_tab) == 0) {
+                *status = EDIT_ERROR;
+                running = 0;
+            }
             break;
 
         case KEY_LEFT:

@@ -7,6 +7,6 @@
 typedef enum { EDIT_OK, EDIT_EOF, EDIT_CANCEL, EDIT_ERROR } EditStatus;
 
 // читает строку с терминала в raw mode с поддержкой стрелок и backspace
-char *terminal_getline(EditStatus *status);
+char *terminal_getline(int new_line, EditStatus *status);
 
 #endif

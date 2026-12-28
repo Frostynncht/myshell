@@ -129,11 +129,12 @@ static char *read_interactive(int *input_error) {
     }
 
     line[0] = '\0';
+    int new_line = 0;
 
     // читаем по одной строке, склеиваем пока команда не закончится
     while (1) {
         EditStatus status;
-        char *part = terminal_getline(&status);
+        char *part = terminal_getline(new_line, &status);
 
         if (status == EDIT_ERROR) {
             *input_error = 1;
@@ -206,6 +207,8 @@ static char *read_interactive(int *input_error) {
             free(line);
             return NULL;
         }
+
+        new_line = 1;
     }
 }
 

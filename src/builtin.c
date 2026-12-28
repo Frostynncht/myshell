@@ -142,6 +142,16 @@ static const BuiltinCommand *find_builtin(const char *name) {
     return NULL;
 }
 
+// возвращает имя встроенной команды по индексу или NULL
+const char *get_builtin_name(size_t index) {
+    size_t count = sizeof(builtins) / sizeof(builtins[0]);
+    if (index >= count) {
+        return NULL;
+    }
+
+    return builtins[index].name;
+}
+
 // проверяет является ли имя встроенной командой
 int is_builtin(const char *name) {
     if (find_builtin(name) != NULL) {
