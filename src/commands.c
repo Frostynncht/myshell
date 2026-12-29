@@ -1,4 +1,4 @@
-// реализация встроенных команд cd, pwd, echo, help, exit, umask
+// реализация встроенных команд cd, pwd, echo, help, exit, umask, ulimit, test
 
 #include <stdio.h>
 #include <unistd.h>
@@ -136,6 +136,9 @@ int run_help(void) {
     printf("exit [code] - close the shell\n");
     printf("exec [cmd [args]] - replace shell with command\n");
     printf("umask [mask] - show or set file permission mask\n");
+    printf("ulimit (-n|-t|-v) [val] - show or set resource limits\n");
+    printf("test expr - evaluate conditional expression\n");
+    printf("history - show command history\n");
     printf("jobs - list active jobs\n");
     printf("fg [%%n] - move job to foreground\n");
     printf("bg [%%n] - continue stopped job in background\n");
