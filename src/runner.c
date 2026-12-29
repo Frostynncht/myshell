@@ -174,8 +174,9 @@ static void run_subshell_command(const Node *node, int previous_status, int pipe
     _exit(result);
 }
 
-// запускает все команды конвейера по данным из дерева
-int run_pipe_node(const Node *tree, int previous_status, int interactive) {
+// запускает все команды конвейера (если & то в фоне без ожидания)
+static int run_pipe(const Node *tree, const Node *job_node, int previous_status, int interactive,
+                    int background) {
     if (fflush(stdout) == EOF) {
         perror("mysh: fflush");
         return 1;
@@ -283,7 +284,7 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
                     }
                 }
 
-                if (command == 0 && tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
+                if (background == 0 && command == 0 && tcsetpgrp(STDIN_FILENO, getpgrp()) == -1) {
                     perror("mysh: tcsetpgrp");
                 }
             }
@@ -327,15 +328,16 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
         pids[started] = pid;
         started++;
 
+        // первый процесс задает номер группы всего конвейера
+        if (pgid == 0) {
+            pgid = pid;
+        }
+
         if (interactive == 1) {
-            // первый процесс задает номер группы всего конвейера
-            if (pgid == 0) {
-                pgid = pid;
-            }
             if (setpgid(pid, pgid) == -1 && errno != EACCES && errno != ESRCH) {
                 perror("mysh: setpgid");
             }
-            if (command == 0 && tcsetpgrp(STDIN_FILENO, pgid) == -1) {
+            if (background == 0 && command == 0 && tcsetpgrp(STDIN_FILENO, pgid) == -1) {
                 perror("mysh: tcsetpgrp");
             }
         }
@@ -365,6 +367,29 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
             perror("mysh: close");
             failed = 1;
         }
+    }
+
+    // фоновый конвейер не ждем, сразу кладем все процессы в jobs
+    if (background == 1) {
+        if (started > 0) {
+            char *cmd = node_to_str(job_node);
+            const char *job_text = "background";
+            if (cmd != NULL) {
+                job_text = cmd;
+            }
+
+            int job_id = add_job(pgid, pids, started, JOB_RUNNING, job_text);
+            if (interactive == 1 && job_id != -1) {
+                printf("[%d] %d\n", job_id, (int)pids[started - 1]);
+                fflush(stdout);
+            }
+            free(cmd);
+        }
+
+        free(pids);
+        free(pipe_stderr);
+        free(commands);
+        return failed;
     }
 
     int last_status = 0; // результат последней команды
@@ -449,6 +474,11 @@ int run_pipe_node(const Node *tree, int previous_status, int interactive) {
     }
 
     return 1;
+}
+
+// запускает конвейер на переднем плане
+int run_pipe_node(const Node *tree, int previous_status, int interactive) {
+    return run_pipe(tree, tree, previous_status, interactive, 0);
 }
 
 // выполняет встроенные команды с перенаправлениями
@@ -735,6 +765,12 @@ static int run_subshell_node(const Node *node, int previous_result, int interact
 
 // запускает узел дерева в фоне и не ждет его завершения
 static int run_background_node(const Node *node, int previous_result, int interactive) {
+    // фоновый конвейер запускаем напрямую, чтобы jobs видел все его процессы
+    if (node->op.left != NULL &&
+        (node->op.left->type == NODE_PIPE || node->op.left->type == NODE_PIPE_ALL)) {
+        return run_pipe(node->op.left, node, previous_result, interactive, 1);
+    }
+
     if (fflush(stdout) == EOF) {
         perror("mysh: fflush");
         return 1;

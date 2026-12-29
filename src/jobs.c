@@ -12,9 +12,10 @@
 #include "signals.h"
 
 typedef struct {
-    int id;      // номер задания
-    pid_t pgid;  // идентификатор группы процессов
-    pid_t *pids; // все процессы задания
+    int id;           // номер задания
+    pid_t pgid;       // идентификатор группы процессов
+    pid_t *pids;      // все процессы задания
+    JobState *states; // состояние каждого процесса в задании
     int pid_count;
     int alive_count; // сколько процессов еще не завершилось
     int last_status; // статус последнего процесса
@@ -49,6 +50,7 @@ void free_jobs(void) {
     for (int i = 0; i < job_count; i++) {
         free(jobs[i].pids);
         free(jobs[i].command);
+        free(jobs[i].states);
     }
 
     free(jobs);
@@ -105,8 +107,16 @@ int add_job(pid_t pgid, const pid_t *pids, int pid_count, JobState state, const 
         return -1;
     }
 
+    JobState *states_copy = malloc((size_t)pid_count * sizeof(*states_copy));
+    if (states_copy == NULL) {
+        perror("mysh: malloc");
+        free(pids_copy);
+        return -1;
+    }
+
     for (int i = 0; i < pid_count; i++) {
         pids_copy[i] = pids[i];
+        states_copy[i] = state;
     }
 
     // сохраняем копию текста команды для вывода в jobs, fg
@@ -114,6 +124,7 @@ int add_job(pid_t pgid, const pid_t *pids, int pid_count, JobState state, const 
     if (cmd_copy == NULL) {
         perror("mysh: strdup");
         free(pids_copy);
+        free(states_copy);
         return -1;
     }
 
@@ -123,6 +134,7 @@ int add_job(pid_t pgid, const pid_t *pids, int pid_count, JobState state, const 
     job->id = id;
     job->pgid = pgid;
     job->pids = pids_copy;
+    job->states = states_copy;
     job->pid_count = pid_count;
     job->alive_count = pid_count;
     job->last_status = 0;
@@ -150,6 +162,7 @@ int have_stopped_jobs(void) {
 static void remove_job(int index) {
     free(jobs[index].pids);
     free(jobs[index].command);
+    free(jobs[index].states);
 
     // сдвигаем оставшиеся задания влево
     for (int i = index; i < job_count - 1; i++) {
@@ -172,7 +185,19 @@ static int find_job_index_by_pid(pid_t pid) {
     return -1;
 }
 
-// обновляет одно задание по результату waitpid для процесса pid
+// возвращает подпись для завершенного задания (Done, Killed, Terminated)
+static const char *done_state_text(int last_status) {
+    if (WIFSIGNALED(last_status)) {
+        if (WTERMSIG(last_status) == SIGKILL) {
+            return "Killed";
+        }
+        return "Terminated";
+    }
+
+    return "Done";
+}
+
+// обновляет состояние одного процесса и пересчитывает состояние всего задания
 static void save_child_status(pid_t pid, int status) {
     int index = find_job_index_by_pid(pid);
     if (index == -1) {
@@ -181,30 +206,54 @@ static void save_child_status(pid_t pid, int status) {
 
     Job *job = &jobs[index];
 
-    if (WIFEXITED(status) || WIFSIGNALED(status)) {
-        // итоговый код задания берем у последнего процесса в конвейере
-        if (job->pid_count > 0 && job->pids[job->pid_count - 1] == pid) {
-            job->last_status = status;
+    // обновляем состояние конкретного процесса
+    for (int i = 0; i < job->pid_count; i++) {
+        if (job->pids[i] != pid) {
+            continue;
         }
 
-        if (job->alive_count > 0) {
-            job->alive_count--;
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            job->states[i] = JOB_DONE;
+            // итоговый код задания берем у последнего процесса в конвейере
+            if (i == job->pid_count - 1) {
+                job->last_status = status;
+            }
+        } else if (WIFSTOPPED(status)) {
+            job->states[i] = JOB_STOPPED;
+        } else if (WIFCONTINUED(status)) {
+            job->states[i] = JOB_RUNNING;
         }
+        break;
+    }
 
-        // задание завершено если его процесы завершены
-        if (job->alive_count == 0) {
-            job->state = JOB_DONE;
-            job->notified = 0;
+    // считаем сколько процессов работают и сколько всего еще живы
+    int running = 0;
+    int stopped = 0;
+    for (int i = 0; i < job->pid_count; i++) {
+        if (job->states[i] == JOB_RUNNING) {
+            running++;
+        } else if (job->states[i] == JOB_STOPPED) {
+            stopped++;
         }
-    } else if (WIFSTOPPED(status)) {
+    }
+    job->alive_count = running + stopped;
+
+    JobState old_state = job->state;
+    if (job->alive_count == 0) {
+        job->state = JOB_DONE;
+        job->notified = 0;
+    } else if (running == 0) {
         job->state = JOB_STOPPED;
-        job->notified = 0;
-        job->order = next_order++;
-    } else if (WIFCONTINUED(status)) {
-        // процесс продолжился в фоне
+        if (old_state != JOB_STOPPED) {
+            job->notified = 0;
+            job->order = next_order++;
+        }
+    } else {
         job->state = JOB_RUNNING;
-        job->notified = 0;
-        job->order = next_order++;
+        if (old_state != JOB_RUNNING) {
+            job->notified = 0;
+            job->order = next_order++;
+        }
     }
 }
 
@@ -238,7 +287,8 @@ void print_job_notifications(void) {
     int i = 0;
     while (i < job_count) {
         if (jobs[i].state == JOB_DONE) {
-            printf("[%d]   %-24s%s\n", jobs[i].id, "Done", jobs[i].command);
+            const char *text = done_state_text(jobs[i].last_status);
+            printf("[%d]   %-24s%s\n", jobs[i].id, text, jobs[i].command);
             fflush(stdout);
             remove_job(i);
             continue;
@@ -295,7 +345,7 @@ int run_jobs(char **arg) {
             marker = '-';
         }
 
-        const char *state_text = "Done";
+        const char *state_text = done_state_text(jobs[i].last_status);
         if (jobs[i].state == JOB_RUNNING) {
             state_text = "Running";
         } else if (jobs[i].state == JOB_STOPPED) {
@@ -311,6 +361,17 @@ int run_jobs(char **arg) {
     if (fflush(stdout) == EOF || ferror(stdout)) {
         perror("mysh: jobs");
         return 1;
+    }
+
+    // убираем завершенные задания и помечаем показанные, чтобы не дублировать вывод
+    int i = 0;
+    while (i < job_count) {
+        if (jobs[i].state == JOB_DONE) {
+            remove_job(i);
+            continue;
+        }
+        jobs[i].notified = 1;
+        i++;
     }
 
     return 0;
@@ -537,6 +598,11 @@ int run_bg(char **arg) {
         return 1;
     }
 
+    for (int i = 0; i < jobs[index].pid_count; i++) {
+        if (jobs[index].states[i] == JOB_STOPPED) {
+            jobs[index].states[i] = JOB_RUNNING;
+        }
+    }
     jobs[index].state = JOB_RUNNING;
     jobs[index].notified = 0;
     jobs[index].order = next_order++;
@@ -601,6 +667,11 @@ int run_fg(char **arg) {
         return 1;
     }
 
+    for (int i = 0; i < jobs[index].pid_count; i++) {
+        if (jobs[index].states[i] == JOB_STOPPED) {
+            jobs[index].states[i] = JOB_RUNNING;
+        }
+    }
     jobs[index].state = JOB_RUNNING;
     jobs[index].notified = 0;
     jobs[index].order = next_order++;
