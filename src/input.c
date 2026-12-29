@@ -9,6 +9,7 @@
 #include "commands.h"
 #include "lexer.h"
 #include "terminal.h"
+#include "history.h"
 
 static char *read_input(int interactive, int *input_error, const char **text) {
     *input_error = 0;
@@ -158,6 +159,11 @@ static char *read_interactive(int *input_error) {
             // если ctrl+d посреди незаконченной команды отдаем что есть для ошибки синтаксиса
             fprintf(stderr, "\n");
             return line;
+        }
+
+        // сохраняем в историю
+        if (part[0] != '\0') {
+            history_add(part);
         }
 
         size_t part_len = strlen(part);

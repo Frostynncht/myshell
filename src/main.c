@@ -12,6 +12,7 @@
 #include "parser.h"
 #include "jobs.h"
 #include "signals.h"
+#include "history.h"
 
 // настраивает группу процессов и сигнали для интерактивной оболочки
 static int init_terminal(void) {
@@ -75,6 +76,9 @@ int main(int argc, char **argv) {
     }
 
     init_jobs(interactive);
+    if (interactive == 1) {
+        history_init();
+    }
     int exit_warned = 0; // выводилось ли предупреждение о остановленных заданиях
 
     while (1) {
@@ -86,6 +90,7 @@ int main(int argc, char **argv) {
         // если не удалось вывести приглашение - завершаем
         if (interactive == 1 && print_prompt() == 0) {
             free_jobs();
+            history_free();
             return 1;
         }
 
@@ -102,6 +107,7 @@ int main(int argc, char **argv) {
         if (line == NULL) {
             if (input_error == 1) {
                 free_jobs();
+                history_free();
                 return 1;
             }
             if (interactive == 1) {
@@ -112,6 +118,7 @@ int main(int argc, char **argv) {
 
                     perror("mysh: write");
                     free_jobs();
+                    history_free();
                     return 1;
                 }
             }
@@ -208,5 +215,7 @@ int main(int argc, char **argv) {
     }
 
     free_jobs();
+    history_free();
+
     return last_status;
 }

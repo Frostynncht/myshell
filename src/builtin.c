@@ -5,6 +5,7 @@
 #include "builtin.h"
 #include "commands.h"
 #include "jobs.h"
+#include "history.h"
 
 // общий тип обработчика для всех встроенныз комманд
 typedef int (*BuiltinHandler)(char **arg, int previous_status, int *end_shell);
@@ -107,6 +108,13 @@ static int builtin_test(char **arg, int previous_status, int *end_shell) {
     return run_test(arg);
 }
 
+static int builtin_history(char **arg, int previous_status, int *end_shell) {
+    (void)previous_status;
+    (void)end_shell;
+
+    return run_history(arg);
+}
+
 static int builtin_exit(char **arg, int previous_status, int *end_shell) {
     int result = 2;
     if (get_exit_code(arg, previous_status, &result) == 1) {
@@ -124,7 +132,7 @@ static const BuiltinCommand builtins[] = {
     {"help", builtin_help},     {"wait", builtin_wait},   {"jobs", builtin_jobs},
     {"bg", builtin_bg},         {"fg", builtin_fg},       {"kill", builtin_kill},
     {"disown", builtin_disown}, {"umask", builtin_umask}, {"ulimit", builtin_ulimit},
-    {"exit", builtin_exit},     {"test", builtin_test}};
+    {"exit", builtin_exit},     {"test", builtin_test},   {"history", builtin_history}};
 
 // ищет встроенную команду в словаре по имени
 static const BuiltinCommand *find_builtin(const char *name) {
